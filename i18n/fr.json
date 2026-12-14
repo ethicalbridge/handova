@@ -4856,5 +4856,7 @@
 "Handova couldn’t accept this need. Open it to see why.":"Handova n’a pas pu accepter ce besoin. Ouvrez-le pour voir pourquoi.",
 "Handova couldn’t accept this need":"Handova n’a pas pu accepter ce besoin",
 "It won’t be published and can’t be sent for review again. You can post a new need later.":"Il ne sera pas publié et ne peut pas être renvoyé en vérification. Vous pourrez publier un nouveau besoin plus tard.",
-"Handova declined this need, so it can’t be sent for review again. You can post a new need instead.":"Handova a refusé ce besoin : il ne peut donc pas être renvoyé en vérification. Vous pouvez publier un nouveau besoin à la place."
+"Handova declined this need, so it can’t be sent for review again. You can post a new need instead.":"Handova a refusé ce besoin : il ne peut donc pas être renvoyé en vérification. Vous pouvez publier un nouveau besoin à la place.",
+"Rejected":"Refusée",
+"Why it was rejected":"Pourquoi elle a été refusée"
 }

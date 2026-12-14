@@ -7,7 +7,8 @@ import { loadReports, sortReports, reportSummary, targetLink, refOf, REASONS } f
 
 // Where a need is, from draft to handed over. Shared with the overview on the Admin page so the two never drift apart.
 // `prog` is the public_need_progress rows; without them (the rpc failed) the stage falls back to the need's status.
-export const needStage = (n, prog = []) => ["draft", "pending"].includes(n.status) ? n.status : prog.find((p) => p.need_id === n.id)?.state || (n.status === "open" ? "open" : "closed");
+// A declined need goes back to draft with declined_at set and can't be sent again: it is "Rejected", not a draft (14 Dec 2026).
+export const needStage = (n, prog = []) => n.status === "draft" && n.declined_at ? "rejected" : ["draft", "pending"].includes(n.status) ? n.status : prog.find((p) => p.need_id === n.id)?.state || (n.status === "open" ? "open" : "closed");
 const STAFF = { none: "Volunteers only", "1-5": "1–5 paid staff", "6-20": "6–20 paid staff", "21-50": "21–50 paid staff", "50+": "More than 50 paid staff" };
 export const LISTS = {
   people: "Everyone who signed up",
@@ -121,15 +122,15 @@ export async function adminList(kind, params) {
 
   if (kind === "needs") {
     const [needs, prog] = await Promise.all([
-      result(db.from("needs").select("id,title,status,hours,deadline,requested_deadline,created_at,approved_at,organisation_id,organisation:organisations(name)").order("created_at", { ascending: false })),
+      result(db.from("needs").select("id,title,status,hours,deadline,requested_deadline,created_at,approved_at,declined_at,review_note,organisation_id,organisation:organisations(name)").order("created_at", { ascending: false })),
       result(db.rpc("public_need_progress")).catch(() => []),
     ]);
     // Where each need is (27 Oct 2026): review, open, applications, chosen, in progress, handed over, apply-by date passed.
     for (const n of needs) { n.stage = needStage(n, prog); n.applicants = prog.find((x) => x.need_id === n.id)?.applicants || 0; }
     const by = (s) => needs.filter((n) => n.stage === s).length;
-    filters = [["", "All", needs.length], ["pending", "Waiting for review", by("pending")], ["draft", "Drafts", by("draft")], ["open", "Open, no applications yet", by("open")], ["applications", "Open, professionals applied", by("applications")], ["open_more", "Open, more places left", by("open_more")], ["deadline_passed", "Apply-by date passed", by("deadline_passed")], ["chosen", "Professional chosen", by("chosen")], ["in_progress", "In progress", by("in_progress")], ["handed_over", "Handed over", by("handed_over")], ["closed", "Closed", by("closed")]];
+    filters = [["", "All", needs.length], ["pending", "Waiting for review", by("pending")], ["draft", "Drafts", by("draft")], ["open", "Open, no applications yet", by("open")], ["applications", "Open, professionals applied", by("applications")], ["open_more", "Open, more places left", by("open_more")], ["deadline_passed", "Apply-by date passed", by("deadline_passed")], ["chosen", "Professional chosen", by("chosen")], ["in_progress", "In progress", by("in_progress")], ["handed_over", "Handed over", by("handed_over")], ["closed", "Closed", by("closed")], ["rejected", "Rejected", by("rejected")]];
     rows = needs.filter((n) => (!show || n.stage === show) && match(n.title, n.organisation?.name));
-    body = rows.map((n) => `<div class="al-row"><div class="stack" style="--gap:4px;min-width:0"><div class="row" style="--gap:8px"><a href="#need/${n.id}" style="font-weight:700" data-no-i18n>${e(n.title)}</a>${["draft", "pending"].includes(n.stage) ? status(n.status) : pill(...(NEED_STATE[n.stage] || ["Closed", "grey"]))}${n.requested_deadline ? pill("New date waiting for you", "clay") : ""}</div><span class="small muted"><span data-no-i18n>${e(n.organisation?.name || "")}</span> · ${n.hours} hours · created ${date(n.created_at)}${n.approved_at ? ` · approved ${date(n.approved_at)}` : ""}${n.deadline ? ` · apply by ${date(n.deadline)}` : ""}${n.applicants ? ` · ${n.applicants} ${n.applicants === 1 ? "application" : "applications"}` : ""}</span></div><div class="al-actions">${btn("View need", `#need/${n.id}`, "secondary sm")}${n.status === "open" || n.status === "pending" ? `<button class="btn secondary sm" type="button" data-action="admin-takedown" data-id="${n.id}">Take down…</button>` : ""}</div></div>`).join("");
+    body = rows.map((n) => `<div class="al-row"><div class="stack" style="--gap:4px;min-width:0"><div class="row" style="--gap:8px"><a href="#need/${n.id}" style="font-weight:700" data-no-i18n>${e(n.title)}</a>${["draft", "pending"].includes(n.stage) ? status(n.status) : pill(...(NEED_STATE[n.stage] || ["Closed", "grey"]))}${n.requested_deadline ? pill("New date waiting for you", "clay") : ""}</div><span class="small muted"><span data-no-i18n>${e(n.organisation?.name || "")}</span> · ${n.hours} hours · created ${date(n.created_at)}${n.approved_at ? ` · approved ${date(n.approved_at)}` : ""}${n.stage === "rejected" ? ` · rejected ${date(n.declined_at)}` : ""}${n.deadline ? ` · apply by ${date(n.deadline)}` : ""}${n.applicants ? ` · ${n.applicants} ${n.applicants === 1 ? "application" : "applications"}` : ""}</span>${n.stage === "rejected" && n.review_note ? `<details class="small"><summary>Why it was rejected</summary><p style="white-space:pre-line" data-no-i18n>${e(n.review_note)}</p></details>` : ""}</div><div class="al-actions">${btn("View need", `#need/${n.id}`, "secondary sm")}${n.status === "open" || n.status === "pending" ? `<button class="btn secondary sm" type="button" data-action="admin-takedown" data-id="${n.id}">Take down…</button>` : ""}</div></div>`).join("");
   }
 
   if (kind === "reports") {
