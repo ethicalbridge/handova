@@ -43,6 +43,8 @@ const IC = {
   instagram: '<rect x="3.5" y="3.5" width="17" height="17" rx="5"/><circle cx="12" cy="12" r="3.8"/><path d="M17 7v.1"/>',
   facebook: '<path d="M14.5 21v-7.5h2.6l.4-3h-3V8.6c0-.9.3-1.5 1.6-1.5h1.5V4.4c-.3 0-1.2-.1-2.2-.1-2.2 0-3.7 1.3-3.7 3.8v2.4H9.2v3h2.5V21"/>',
   youtube: '<rect x="2.5" y="5.5" width="19" height="13" rx="4"/><path d="M10.2 9.3v5.4l4.6-2.7z"/>',
+  expand: '<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>',
+  minus: '<path d="M6 12h12"/>',
   tiktok: '<path d="M13.5 3.5v11.6a3.6 3.6 0 1 1-3.1-3.6"/><path d="M13.5 3.5c.4 2.6 2.2 4.4 5 4.7"/>',
 };
 export const icon = (name, size = 20, color = "currentColor", sw = 1.7) =>
