@@ -1,7 +1,7 @@
 import { db, state, result, e, openDialog, closeDialog, toast, go, withForm, invalidMessage, fieldError, fieldErrors, fieldProblem, val, loadSession } from "../core.js";
 import { icon, avatar, eyebrow, empty, btn, back, status, pill, field, select, check, formEnd, needCard, tags, languagePicker, skillPicker, dropdown, countrySelect, TIMEZONES } from "../ui.js";
 import { profileForm, orgForm, identityCard, orgResignForm, proResignForm, needsResign, loadPersonState, suspendedBanner } from "./account.js";
-import { list, languages, date, plural, today, SKILL_GROUPS, extraThisMonth, monthHours, waitingState } from "../utils.js";
+import { list, languages, date, plural, today, SKILL_GROUPS, extraThisMonth, monthHours, waitingState, safeURL } from "../utils.js";
 import { getLang, t, tf, locale } from "../i18n.js";
 import { PRO_AGREEMENT_VERSION, loadAgreementCopy } from "../agreement.js";
 import { QUESTIONS, SURVEY_VERSION, questionHtml, readAnswers, wireExclusive, STAFF_SIZES, CAREER_STAGES } from "../survey.js";
@@ -54,9 +54,9 @@ export async function workspace(sub, params = new URLSearchParams()) {
     return wsShell("Edit profile", `<div class="stack" style="--gap:20px">${back("Back to workspace", "#workspace")}${eyebrow("Your profile")}<h1 style="font-size:clamp(2rem,3.6vw,3rem)">Edit your profile</h1>${suspendedBanner()}${reviewBanner(p)}${profileForm({ ...p, career_stage: priv?.career_stage || "", student: studentOf(priv, p), partnerUnis: await result(db.rpc("partner_universities")).catch(() => []) || [] })}</div>`, "#workspace/profile");
   }
   const [apps, invites, engagements, saved] = await Promise.all([
-    result(db.from("applications").select("*, need:needs(id,title,organisation:organisations(name))").eq("user_id", uid).order("created_at", { ascending: false })),
-    result(db.from("invitations").select("*, need:needs(id,title,hours,arrangement,organisation:organisations(name,country))").eq("user_id", uid).order("created_at", { ascending: false })),
-    result(db.from("engagements").select("*, organisation:organisations(name)").eq("user_id", uid).order("created_at", { ascending: false })),
+    result(db.from("applications").select("*, need:needs(id,title,organisation:organisations(name,logo_url))").eq("user_id", uid).order("created_at", { ascending: false })),
+    result(db.from("invitations").select("*, need:needs(id,title,hours,arrangement,organisation:organisations(name,country,logo_url))").eq("user_id", uid).order("created_at", { ascending: false })),
+    result(db.from("engagements").select("*, organisation:organisations(name,logo_url)").eq("user_id", uid).order("created_at", { ascending: false })),
     result(db.from("saved_needs").select("need:needs(*, organisation:organisations(name,city,country))").eq("user_id", uid)),
   ]);
   const engIds = engagements.map((x) => x.id);
@@ -74,68 +74,141 @@ export async function workspace(sub, params = new URLSearchParams()) {
   const fresh = completed.filter((x) => !x.public && x.completed_at && Date.now() - Date.parse(x.completed_at) < 21 * 864e5 && !(p.cv_hidden || []).includes(x.id));
   // A new professional agreement version is signed from the profile page before the next contribution.
   const resignPro = state.proAgreement && state.proAgreement.version !== PRO_AGREEMENT_VERSION;
-  const todo = [
-    ...(resignPro ? [todoRow("We updated the Handova professional agreement", "Please read and sign the new version. You need it to publish your profile again or sign a new contribution agreement.", btn("Read and sign", "#workspace/agreement", "sm"))] : []),
-    ...fresh.map((x) => todoRow(`${e(x.organisation?.name || "The organisation")} has finished and endorsed your work`, `${quoted(x.scope?.need_title || "")} · <span>read it and choose whether it appears on your impact CV</span>`, `<button class="btn sm" type="button" data-action="goto-focus" data-target="done-${x.id}">Read it</button>`)),
-    ...toSign.map((x) => todoRow(`Sign your agreement with ${e(x.organisation?.name || "the organisation")}`, `${quoted(x.scope?.need_title || "")} · work and hours start once you both sign`, btn("Review and sign", `#agreement/${x.id}`, "sm"))),
-    ...pendingInv.map((i) => { const intro = /^\[Introduced by Handova\]\s*/.test(i.message || ""), msg = (i.message || "").replace(/^\[Introduced by Handova\]\s*/, ""); return `<div class="todo-row"><div class="stack" style="--gap:4px;min-width:0"><strong>${intro ? `Handova introduced you to ${quoted(i.need?.title || "")} from ${e(i.need?.organisation?.name || "an organisation")}` : `${e(i.need?.organisation?.name || "An organisation")} invited you to ${quoted(i.need?.title || "")}`}</strong><span class="small muted">${parts([`${i.need?.hours} hours`, "Remote", `sent ${date(i.created_at)}`])}</span>${msg ? `<p class="small invite-msg" data-no-i18n>“${e(msg)}”</p>` : ""}${i.conflict_note ? `<div class="small notice declared-link" role="note"><strong>The organisation declared a link with you:</strong><span data-no-i18n>${e(i.conflict_note)}</span></div>` : ""}</div><div class="todo-actions"><button class="btn sm" type="button" data-action="invite-accept" data-id="${i.id}">Accept</button><button class="btn secondary sm" type="button" data-action="invite-decline" data-id="${i.id}">Decline</button>${btn("View need", `#need/${i.need_id}`, "secondary sm")}</div></div>`; }),
-    ...changes.map((h) => { const x = engagements.find((y) => y.id === h.engagement_id); return todoRow(`The organisation asked you to correct a time entry`, `${quoted(x?.scope?.need_title || "")} · ${date(h.work_date)}${h.review_note ? ` · <span data-no-i18n>“${e(h.review_note)}”</span>` : ""}`, btn("Correct the entry", `#agreement/${h.engagement_id}`, "sm")); }),
-    ...active.filter((x) => !x.first_call_at).map((x) => todoRow(`Plan your first call with ${e(x.organisation?.name || "the organisation")}`, `${quoted(x.scope?.need_title || "")} · 30–45 minutes to meet and agree how you’ll work`, `${btn("Messages", `#conversation-for/${x.need_id}/${uid}`, "sm")}<button class="btn secondary sm" type="button" data-action="first-call" data-id="${x.id}">Record what we agreed</button>`)),
-    ...active.map((x) => (x.talent_delivered_at || hoursReadyAt(x, hours))
-      ? todoRow(`Waiting for ${e(x.organisation?.name || "the organisation")} to finish and endorse your work`, `${quoted(x.scope?.need_title || "")} · <span>${x.talent_delivered_at ? `you told them on ${date(x.talent_delivered_at)}` : "all agreed hours are approved"}</span> · <span>they’re reminded after 7 and 14 days</span>`, btn("Messages", `#conversation-for/${x.need_id}/${uid}`, "secondary sm"))
-      : todoRow(`Log your time on ${quoted(x.scope?.need_title || "")}`, `${e(x.organisation?.name || "")} · ${engHours(x)} of ${x.scope?.hours} hours approved${p.published && p.review_status === "approved" ? ` · <a href="#profile/${uid}">${x.show_in_progress === false ? "hidden from your profile" : "shown on your profile as in progress"}</a>` : ""}`, `${`<button class="btn sm" type="button" data-action="goto-focus" data-href="#agreement/${x.id}" data-target="log-form">Log time</button>`}${btn("Messages", `#conversation-for/${x.need_id}/${uid}`, "secondary sm")}<button class="btn secondary sm" type="button" data-action="mark-delivered" data-id="${x.id}">I’ve delivered everything</button>`)),
-    ...surveys.map((x) => todoRow(`Two minutes: how did your contribution with ${e(x.other_name || "the organisation")} go?`, `${quoted(x.need_title || "")} · <span>your answers are never shown to the organisation</span>`, `<button class="btn sm" type="button" data-action="survey" data-id="${x.engagement_id}" data-kind="professional">Answer</button>`)),
-    ...(p.published || state.suspension ? [] : [todoRow("Your profile is private", "Organisations can’t see it or invite you yet. Send it for review when it’s ready; we usually reply within two working days.", `<button class="btn sm" type="button" data-action="goto-focus" data-href="#workspace/profile" data-target="publish-box">Send for review</button>`)]),
-    // Waiting list (16 Nov 2026): a student sees where they stand, not a to-do they can't act on.
-    ...(waitingState(p) ? [todoRow(waitingState(p) === "list" ? "You’re on the waiting list" : "Your place opens soon", waitingState(p) === "list" ? "We open places for students in phases from January 2027, in the order students registered. We’ll tell you when yours opens. Meanwhile, keep your profile up to date." : "You can apply to needs from the date on your profile. Meanwhile, save the needs you like.", btn("See the needs", "#needs", "secondary sm"))] : []),
-    ...(!p.experience_level ? [todoRow("Add your experience level", "Organisations can now find professionals and students by experience. Choose yours in your profile: it takes a few seconds.", btn("Add it", "#workspace/profile", "secondary sm"))] : priv?.career_stage ? [] : [todoRow("One quick question: your career stage", "Private: only Handova sees it. It helps us show who contributes, without names.", `<button class="btn secondary sm" type="button" data-action="career-stage">Answer</button>`)]),
+
+  // Workspace by whose turn it is (14 Dec 2026): "Your turn" holds only what this person can move forward, "Waiting on
+  // others" what the organisation must do next, and "Finished" the record. Each contribution appears once, with the
+  // same 7-step bar from application to questionnaire.
+  const STEPS = ["Applied", "Chosen", "Signed", "Working", "Delivered", "Finished", "Questionnaire"];
+  const steps = (cur, tone = "") => `<ol class="jsteps${tone ? " " + tone : ""}">${STEPS.map((s, i) => `<li class="${i < cur ? "d" : i === cur ? "c" : ""}"${i === cur ? ' aria-current="step"' : ""}><span>${s}</span></li>`).join("")}</ol><p class="jsteps-now"><span>${tf("Step {n} of 7:", { n: String(cur + 1) })}</span> <strong>${STEPS[cur]}</strong></p>`;
+  const orgOf = (x) => x?.organisation?.name || x?.need?.organisation?.name || "";
+  const face = (o, size = 40) => { const src = safeURL(o?.logo_url || ""); return src ? `<span class="jw-face" style="width:${size}px;height:${size}px"><img src="${e(src)}" alt="" width="${size}" height="${size}" loading="lazy" referrerpolicy="no-referrer"></span>` : `<span class="jw-face" style="width:${size}px;height:${size}px">${avatar(o?.name || "?", size)}</span>`; };
+  const needLine = (title, ...rest) => `<p class="jw-need"><strong data-no-i18n>${e(title || "")}</strong>${rest.filter(Boolean).map((r) => ` · ${r}`).join("")}</p>`;
+  const msgLink = (needId) => `<a class="link-btn" href="#conversation-for/${e(needId)}/${uid}">Message them</a>`;
+  const pending = (x) => hours.filter((h) => h.engagement_id === x.id && h.status === "pending").reduce((s, h) => s + Number(h.hours), 0);
+  const hoursBar = (x) => { const a = engHours(x), total = Number(x.scope?.hours) || 0, w = pending(x); return `<div class="jw-hours"><span class="jw-bar"><i style="width:${total ? Math.min(100, Math.round((a / total) * 100)) : 0}%"></i></span><span>${tf("{a} of {b} hours approved", { a: String(a), b: String(total) })}${w ? ` · ${tf("{n} waiting for review", { n: String(w) })}` : ""}</span></div>`; };
+  const jcard = (tone, tagsHtml, title, body, actions) => `<article class="card jw-card ${tone}"><div class="jw-tags">${tagsHtml}</div><h3>${title}</h3>${body}<div class="jw-actions">${actions}</div></article>`;
+  const surveyOf = (id) => surveys.find((s) => s.engagement_id === id);
+  const turn = [];
+
+  for (const x of active) {
+    if (x.talent_delivered_at || hoursReadyAt(x, hours)) continue; // waiting on the organisation
+    const ch = changes.filter((h) => h.engagement_id === x.id);
+    const title = x.scope?.need_title, org = orgOf(x);
+    const deliver = `<span class="jw-sp"></span><button class="link-btn" type="button" data-action="mark-delivered" data-id="${x.id}">I’ve delivered everything</button>`;
+    const logBtn = (cls) => `<button class="btn ${cls} sm" type="button" data-action="goto-focus" data-href="#agreement/${x.id}" data-target="log-form">${cls ? "Log more time" : "Log time"}</button>`;
+    if (ch.length) {
+      const h = ch[0];
+      turn.push(jcard("urgent", pill(ch.length === 1 ? "Correction asked" : tf("{n} corrections asked", { n: String(ch.length) }), "clay"), tf("Correct your time entry for {date}", { date: date(h.work_date, { day: "numeric", month: "short" }) }),
+        `${needLine(title, e(org))}${h.review_note ? `<p class="jw-note clay"><span>Their note:</span> <q data-no-i18n>${e(h.review_note)}</q></p>` : ""}${hoursBar(x)}${steps(3, "u")}`,
+        `<a class="btn clay sm" href="#agreement/${x.id}">Correct the entry</a>${logBtn("secondary")}${deliver}`));
+    } else if (!x.first_call_at) {
+      turn.push(jcard("mine", pill("Signed by both"), tf("Plan your first call with {org}", { org }),
+        `${needLine(title, e(org))}<p class="small muted">30–45 minutes to meet and agree how you’ll work. The call counts as time on this contribution.</p>${hoursBar(x)}${steps(3)}`,
+        `${btn("Message them", `#conversation-for/${x.need_id}/${uid}`, "sm")}<button class="btn secondary sm" type="button" data-action="first-call" data-id="${x.id}">Record what we agreed</button>${logBtn("secondary")}${deliver}`));
+    } else {
+      turn.push(jcard("mine", pill("Working"), tf("Log your time on {need}", { need: title || "" }),
+        `${needLine("", e(org), p.published && p.review_status === "approved" ? `<a href="#profile/${uid}">${x.show_in_progress === false ? "hidden from your profile" : "shown on your profile as in progress"}</a>` : "")}${hoursBar(x)}${steps(3)}`,
+        `${logBtn("")}${btn("Message them", `#conversation-for/${x.need_id}/${uid}`, "secondary sm")}${deliver}`));
+    }
+  }
+  for (const x of fresh) {
+    const sv = surveyOf(x.id), org = orgOf(x);
+    turn.push(jcard("hi", `${pill("Finished and endorsed", "ochre")}${sv ? pill("2 things to do", "grey") : ""}`, tf("{org} finished and endorsed your work", { org }),
+      `${needLine(x.scope?.need_title, tf("finished {date}", { date: date(x.completed_at, { day: "numeric", month: "short" }) }))}${steps(sv ? 6 : 5)}`,
+      `<button class="btn sm" type="button" data-action="goto-focus" data-target="done-${x.id}">Read it and choose for your impact CV</button>${sv ? `<button class="btn secondary sm" type="button" data-action="survey" data-id="${x.id}" data-kind="professional">Answer two minutes of questions</button>` : ""}${sv ? `<p class="small muted jw-full">Your answers are never shown to the organisation.</p>` : ""}`));
+  }
+  for (const s of surveys.filter((s) => !fresh.some((x) => x.id === s.engagement_id))) {
+    turn.push(jcard("hi", pill("Questionnaire", "ochre"), tf("Two minutes: how did your contribution with {org} go?", { org: s.other_name || "" }),
+      `${needLine(s.need_title)}${steps(6)}<p class="small muted">Your answers are never shown to the organisation.</p>`,
+      `<button class="btn sm" type="button" data-action="survey" data-id="${s.engagement_id}" data-kind="professional">Answer</button>`));
+  }
+  for (const i of pendingInv) {
+    const intro = /^\[Introduced by Handova\]\s*/.test(i.message || ""), msg = (i.message || "").replace(/^\[Introduced by Handova\]\s*/, ""), org = orgOf(i);
+    turn.push(jcard("mine", `${pill(intro ? "Introduction" : "Invitation")}<span class="small muted">${tf("sent {date}", { date: date(i.created_at, { day: "numeric", month: "short" }) })}</span>`,
+      intro ? tf("Handova introduced you to {org}", { org }) : tf("{org} invited you", { org }),
+      `${needLine(i.need?.title, tf("{n} hours", { n: String(i.need?.hours || "") }), "Remote")}${msg ? `<p class="jw-note" data-no-i18n>“${e(msg)}”</p>` : ""}${i.conflict_note ? `<p class="jw-declared"><strong>The organisation declared a link with you:</strong> <span data-no-i18n>${e(i.conflict_note)}</span></p>` : ""}`,
+      `<button class="btn sm" type="button" data-action="invite-accept" data-id="${i.id}">Accept</button><button class="btn secondary sm" type="button" data-action="invite-decline" data-id="${i.id}">Decline</button><span class="jw-sp"></span><a class="link-btn" href="#need/${i.need_id}">View the need</a>`));
+  }
+  for (const x of toSign) {
+    const org = orgOf(x);
+    turn.push(jcard("mine", `${pill("They chose you")}<span class="small muted">${tf("on {date}", { date: date(x.created_at, { day: "numeric", month: "short" }) })}</span>`, tf("Sign your agreement with {org}", { org }),
+      `${needLine(x.scope?.need_title, tf("{n} hours", { n: String(x.scope?.hours || "") }))}<p class="small muted">Work and hours start once you both sign. Next: a 30 to 45 minute first call.</p>${steps(2)}`,
+      btn("Review and sign", `#agreement/${x.id}`, "sm")));
+  }
+
+  // Profile tasks: small, at the end of "Your turn".
+  const acct = [
+    ...(resignPro ? [["We updated the Handova professional agreement", "Please read and sign the new version. You need it to publish your profile again or sign a new contribution agreement.", btn("Read and sign", "#workspace/agreement", "sm")]] : []),
+    ...(p.published || state.suspension ? [] : [["Your profile is private", "Organisations can’t see it or invite you yet. Send it for review when it’s ready; we usually reply within two working days.", `<button class="btn sm" type="button" data-action="goto-focus" data-href="#workspace/profile" data-target="publish-box">Send for review</button>`]]),
+    ...(waitingState(p) ? [[waitingState(p) === "list" ? "You’re on the waiting list" : "Your place opens soon", waitingState(p) === "list" ? "We open places for students in phases from January 2027, in the order students registered. We’ll tell you when yours opens. Meanwhile, keep your profile up to date." : "You can apply to needs from the date on your profile. Meanwhile, save the needs you like.", btn("See the needs", "#needs", "secondary sm")]] : []),
+    ...(!p.experience_level ? [["Add your experience level", "Organisations can now find professionals and students by experience. It takes a few seconds.", btn("Add it", "#workspace/profile", "secondary sm")]] : priv?.career_stage ? [] : [["One quick question: your career stage", "Private: only Handova sees it. It helps us show who contributes, without names.", `<button class="btn secondary sm" type="button" data-action="career-stage">Answer</button>`]]),
   ];
-  const APP = { pending: ["Waiting for the organisation", "ochre"], accepted: ["Accepted", ""], declined: ["Not selected", "grey"], withdrawn: ["Withdrawn", "grey"] };
-  // An accepted application shows where the contribution is now (11 Nov 2026), not just "Accepted".
-  const ENG_PILL = { awaiting_signatures: ["Agreement to sign", "ochre"], active: ["In progress", "ochre"], completed: ["Handed over", ""], ended: ["Ended early", "grey"] };
-  const appRows = apps.map((a) => { const eg = a.status === "accepted" ? engagements.find((x) => x.need_id === a.need_id) : null; const st = eg && ENG_PILL[eg.status]; return `<div class="todo-row"><div class="stack" style="--gap:2px;min-width:0"><a href="#need/${a.need_id}" style="font-weight:700" data-no-i18n>${e(a.need?.title || eg?.scope?.need_title || "")}</a>${a.need?.title || eg?.scope?.need_title ? "" : `<span style="font-weight:700">A need that is no longer public</span>`}<span class="small muted">${parts([e(a.need?.organisation?.name || eg?.organisation?.name || ""), `applied ${date(a.created_at)}`])}</span></div><div class="todo-actions">${st ? pill(...st) : pill(...(APP[a.status] || [a.status, "grey"]))}${a.status === "pending" ? `${btn("Messages", `#conversation-for/${a.need_id}/${uid}`, "secondary sm")}<button class="btn secondary sm" type="button" data-action="withdraw" data-id="${a.id}">Withdraw</button>` : ""}</div></div>`; });
-  const cvRows = completed.map((x) => {
+  const acctHtml = acct.length ? `<section class="card jw-acct"><h3 class="jw-acct-h">Your profile</h3>${acct.map(([a, b, c]) => `<div class="jw-acct-row"><div class="stack" style="--gap:2px;min-width:0"><strong>${a}</strong><span class="small muted">${b}</span></div>${c}</div>`).join("")}</section>` : "";
+
+  // Waiting on others: who, what, since when.
+  const waits = [];
+  const jwait = (o, title, sub, stepHtml, side) => `<div class="jw-wrow">${face(o)}<div class="stack" style="--gap:2px;min-width:0"><h3>${title}</h3>${sub}${stepHtml}</div><div class="jw-side">${side}</div></div>`;
+  for (const x of active.filter((x) => x.talent_delivered_at || hoursReadyAt(x, hours))) {
+    const since = x.talent_delivered_at || x.created_at;
+    waits.push([since, jwait(x.organisation, tf("{org} to finish and endorse your work", { org: orgOf(x) }), `${needLine(x.scope?.need_title)}<p class="jw-since"><span class="jw-clock">${icon("clock", 14)} ${x.talent_delivered_at ? tf("Since {date}", { date: date(x.talent_delivered_at, { day: "numeric", month: "short" }) }) : "All agreed hours are approved"}</span>${x.talent_delivered_at ? `<span>You said you delivered everything</span>` : ""}<span>They’re reminded after 7 and 14 days</span></p>`, steps(4, "w"), msgLink(x.need_id))]);
+  }
+  for (const x of engagements.filter((x) => x.status === "awaiting_signatures" && x.talent_signed_at)) {
+    waits.push([x.talent_signed_at, jwait(x.organisation, tf("{org} to sign the agreement", { org: orgOf(x) }), `${needLine(x.scope?.need_title, tf("{n} hours", { n: String(x.scope?.hours || "") }))}<p class="jw-since"><span class="jw-clock">${icon("clock", 14)} ${tf("Since {date}", { date: date(x.talent_signed_at, { day: "numeric", month: "short" }) })}</span><span>${tf("You signed on {date}", { date: date(x.talent_signed_at, { day: "numeric", month: "short" }) })}</span></p>`, steps(2, "w"), msgLink(x.need_id))]);
+  }
+  for (const a of apps.filter((a) => a.status === "pending")) {
+    waits.push([a.created_at, jwait(a.need?.organisation, tf("{org} to choose someone", { org: orgOf(a) }), `${needLine(a.need?.title)}<p class="jw-since"><span class="jw-clock">${icon("clock", 14)} ${tf("You applied {date}", { date: date(a.created_at, { day: "numeric", month: "short" }) })}</span></p>`, steps(0, "w"), `${msgLink(a.need_id)}<button class="link-btn quiet" type="button" data-action="withdraw" data-id="${a.id}">Withdraw</button>`)]);
+  }
+  waits.sort((a, b) => (a[0] < b[0] ? 1 : -1));
+
+  // Finished: the record, and the impact CV choice. Closed applications fold away underneath.
+  const finRows = completed.map((x) => {
     const corr = x.correction_requested_at;
-    const corrLine = corr ? (x.endorsement_edited_at ? `<span class="small" style="color:var(--teal);font-weight:600">Corrected by the organisation on ${date(x.endorsement_edited_at)}.</span>` : `<span class="small muted">You asked for a correction on ${date(corr)}. The organisation can edit it within 14 days.</span>`) : "";
-    return `<div class="todo-row" id="done-${x.id}" tabindex="-1" style="flex-direction:column;align-items:stretch;gap:12px"><div class="stack" style="--gap:6px;min-width:0"><strong data-no-i18n>${e(x.scope?.need_title)}</strong><span class="small muted">${parts([e(x.organisation?.name || ""), `completed ${date(x.completed_at)}`])}</span>
-      ${x.endorsement ? `<blockquote class="small endorse-quote" data-no-i18n>“${e(x.endorsement)}”</blockquote><span class="small muted">— ${e([x.show_endorser_name ? x.endorser_name : "", x.endorsed_by_role, x.organisation?.name].filter(Boolean).join(", "))}</span>` : `<span class="small muted">No written endorsement.</span>`}
-      ${(x.confirmed_skills || []).length ? `<div class="row" style="--gap:6px"><span class="small muted">Skills confirmed:</span>${tags(x.confirmed_skills)}</div>` : ""}
-      ${x.note_to_professional ? `<div class="private-note"><span class="small" style="font-weight:700">A note just for you</span><p class="small" data-no-i18n>${e(x.note_to_professional)}</p></div>` : ""}
-      ${corrLine}</div>
-      <div class="row" style="--gap:8px 20px;flex-wrap:wrap;align-items:center">${x.public ? "" : `<button class="btn sm" type="button" data-action="cv-publish" data-id="${x.id}">Add to my impact CV</button>`}<label class="check"><input type="checkbox" data-action="toggle-public" data-id="${x.id}" ${x.public ? "checked" : ""}><span>Show on my impact CV</span></label>
-      ${!corr ? `<button class="link-btn" type="button" data-action="endorse-correction" data-id="${x.id}">Ask for a correction</button>` : ""}<button class="link-btn" type="button" data-action="report" data-type="contribution" data-id="${x.id}" style="color:var(--muted)">Report a concern</button></div></div>`;
+    const corrLine = corr ? (x.endorsement_edited_at ? `<p class="small" style="color:var(--teal);font-weight:600">${tf("Corrected by the organisation on {date}.", { date: date(x.endorsement_edited_at) })}</p>` : `<p class="small muted">${tf("You asked for a correction on {date}. The organisation can edit it within 14 days.", { date: date(corr) })}</p>`) : "";
+    return `<div class="jw-fin" id="done-${x.id}" tabindex="-1"><div class="jw-fin-top"><div class="stack" style="--gap:2px;min-width:0"><h3 data-no-i18n>${e(x.scope?.need_title || "")}</h3><span class="small muted">${parts([e(orgOf(x)), tf("finished {date}", { date: date(x.completed_at) }), engHours(x) ? tf("{n} hours", { n: String(engHours(x)) }) : ""])}</span></div>
+      <label class="jw-switch"><input type="checkbox" data-action="toggle-public" data-id="${x.id}" ${x.public ? "checked" : ""}><span class="jw-sw" aria-hidden="true"></span><span>${x.public ? "On my impact CV" : "Not on my impact CV"}</span></label></div>
+      ${x.endorsement ? `<blockquote class="jw-quote" data-no-i18n>“${e(x.endorsement)}”</blockquote><p class="small muted">— ${e([x.show_endorser_name ? x.endorser_name : "", x.endorsed_by_role, orgOf(x)].filter(Boolean).join(", "))}</p>` : `<p class="small muted">No written endorsement.</p>`}
+      ${(x.confirmed_skills || []).length ? `<div class="row" style="--gap:6px;margin-top:6px"><span class="small muted">Skills confirmed:</span>${tags(x.confirmed_skills)}</div>` : ""}
+      ${x.note_to_professional ? `<p class="jw-note"><strong>A note just for you:</strong> <span data-no-i18n>${e(x.note_to_professional)}</span></p>` : ""}
+      ${corrLine}<div class="row" style="--gap:8px 18px;margin-top:8px">${!corr ? `<button class="link-btn" type="button" data-action="endorse-correction" data-id="${x.id}">Ask for a correction</button>` : ""}<button class="link-btn quiet" type="button" data-action="report" data-type="contribution" data-id="${x.id}">Report a concern</button></div></div>`;
   });
+  const APP = { declined: "Not selected", withdrawn: "Withdrawn" };
+  const closedApps = apps.filter((a) => APP[a.status] && !engagements.some((x) => x.need_id === a.need_id));
+  const ended = engagements.filter((x) => x.status === "ended");
+  const closedRows = [
+    ...closedApps.map((a) => `<li><a href="#need/${a.need_id}" data-no-i18n>${e(a.need?.title || "")}</a><span class="small muted">${parts([e(orgOf(a)), APP[a.status]])}</span></li>`),
+    ...ended.map((x) => `<li><a href="#agreement/${x.id}" data-no-i18n>${e(x.scope?.need_title || "")}</a><span class="small muted">${parts([e(orgOf(x)), "Ended early"])}</span></li>`),
+  ];
+  const closedSummary = [closedApps.filter((a) => a.status === "declined").length ? tf("{n} not selected", { n: String(closedApps.filter((a) => a.status === "declined").length) }) : "", closedApps.filter((a) => a.status === "withdrawn").length ? tf("{n} withdrawn", { n: String(closedApps.filter((a) => a.status === "withdrawn").length) }) : "", ended.length ? tf("{n} ended early", { n: String(ended.length) }) : ""].filter(Boolean).join(", ");
+
+  const mh = monthHours(p, completed.map((x) => ({ at: x.completed_at, hours: engHours(x) })));
+  const monthTotal = mh.base + mh.extra;
   const first = e(p.name.split(" ")[0]);
+  const shown = completed.filter((x) => x.public).length;
+  const savedNeeds = saved.filter((s) => s.need).map((s) => s.need);
+  const profileState = p.published && p.review_status === "approved" ? "Profile approved and public" : p.review_status === "pending" && p.published ? "Profile waiting for review" : "Profile private";
 
   const html = `<div class="stack" style="--gap:22px">
     <div class="row between ws-head" style="align-items:flex-end"><div class="stack" style="--gap:12px">${eyebrow("Your workspace")}<h1 class="ws-title">Hello, ${first}.</h1></div>${btn(`Find a need ${icon("arrow", 16)}`, "#needs", "sm")}</div>
+    <div class="jw-chips">${turn.length ? `<a class="jw-chip turn" href="#jw-turn"><span class="n">${turn.length}</span> <span>your turn</span></a>` : ""}${waits.length ? `<a class="jw-chip wait" href="#jw-wait"><span class="n">${waits.length}</span> <span>waiting on others</span></a>` : ""}${monthTotal ? `<span class="jw-chip"><span class="n">${mh.used}</span> <span>${tf("of {n} hours given this month", { n: String(monthTotal) })}</span></span>` : ""}</div>
     ${suspendedBanner()}
     ${p.id_status === "approved" ? "" : identityCard(p)}
     ${reviewBanner(p)}
-    ${surveyAsk(surveys, "professional")}
-    <div class="pro-grid">
-      <div class="stack" style="--gap:22px;min-width:0">
-        <section class="card stack" style="--gap:6px"><h2 class="card-title">Waiting for you</h2>${todo.length ? `<div>${todo.join("")}</div>` : `<div class="quiet-empty"><p><strong>Nothing needs you right now.</strong> When an organisation invites you, or you have an agreement to sign or time to log, it appears here.</p>${btn("Browse open needs", "#needs", "secondary sm")}</div>`}</section>
-        <section class="card stack" style="--gap:6px"><div class="row between"><h2 class="card-title">Your applications</h2>${apps.length ? `<a href="#needs" style="font-weight:700">Find more needs</a>` : ""}</div>${apps.length ? `<div>${appRows.join("")}</div>` : `<div class="quiet-empty"><p>You haven’t applied to a need yet. Pick one that fits your skills and send a short message about how you would help.</p>${btn("Explore needs", "#needs", "secondary sm")}</div>`}</section>
-        ${cvRows.length ? `<section class="card stack" style="--gap:6px"><h2 class="card-title">Completed contributions</h2><p class="small muted">You choose which ones appear on your public impact CV.</p><div>${cvRows.join("")}</div></section>` : ""}
+    <div class="pro-grid jw-grid">
+      <div class="stack" style="--gap:34px;min-width:0">
+        <section id="jw-turn" tabindex="-1" class="stack" style="--gap:12px"><div class="jw-sec-h"><h2>Your turn ${turn.length ? `<span class="jw-count">${turn.length}</span>` : ""}</h2></div><p class="jw-sec-sub">${turn.length ? "Only you can move these forward. Most urgent first." : ""}</p>
+          ${turn.join("") || `<div class="card quiet-empty"><p><strong>Nothing needs you right now.</strong> When an organisation invites you, or you have an agreement to sign or time to log, it appears here.</p>${btn("Browse open needs", "#needs", "secondary sm")}</div>`}
+          ${acctHtml}</section>
+        ${waits.length ? `<section id="jw-wait" tabindex="-1" class="stack" style="--gap:12px"><div class="jw-sec-h wait"><h2>Waiting on others <span class="jw-count">${waits.length}</span></h2></div><p class="jw-sec-sub">Nothing to do here. We remind them for you, and you can message them.</p><div class="card jw-waits">${waits.map((w) => w[1]).join("")}</div></section>` : ""}
+        ${finRows.length || closedRows.length ? `<section class="stack" style="--gap:12px"><div class="jw-sec-h hist"><h2>Finished ${finRows.length ? `<span class="jw-count">${finRows.length}</span>` : ""}</h2>${finRows.length ? `<a href="#profile/${uid}">See your impact CV</a>` : ""}</div><p class="jw-sec-sub">${finRows.length ? "Your record. You choose which contributions appear on your public impact CV." : ""}</p><div class="card jw-fins">${finRows.join("")}${closedRows.length ? `<details class="jw-closed"><summary><strong>Closed</strong> <span class="muted">· ${closedSummary}</span></summary><ul>${closedRows.join("")}</ul></details>` : ""}</div></section>` : ""}
       </div>
-      <aside class="stack" style="--gap:18px">
-        <section class="card impact-card">
-          <h2 class="card-title">Your impact</h2>
-          <dl class="impact-stats">
-            <div><dt>Hours reviewed</dt><dd>${approvedHours}</dd></div>
-            <div><dt>Contributions completed</dt><dd>${completed.length}</dd></div>
-            <div><dt>Applications waiting</dt><dd>${apps.filter((a) => a.status === "pending").length}</dd></div>
-            <div class="impact-hours">${(() => { const mh = monthHours(p, completed.map((x) => ({ at: x.completed_at, hours: engHours(x) }))); return `<dt>This month</dt><dd class="ih-split"><span><strong>${mh.used}</strong><small>hours handed over</small></span><span><strong>${mh.left}</strong><small>hours left to give</small></span></dd>${mh.extra ? `<p class="small ih-extra">+${mh.extra} <span>extra hours added this month</span></p>` : ""}<p class="small muted ih-total">${mh.base} <span>hours committed each month</span></p>`; })()}<div class="row" style="--gap:6px 14px;flex-wrap:wrap"><button class="btn sm extra" type="button" data-action="extra-hours">Add extra hours this month</button><button class="link-btn small" type="button" data-action="hours-change">Change my monthly hours</button></div></div>
-          </dl>
-          <p class="small muted">${completed.length ? "Endorsed work you choose to show appears on your public impact CV." : "Your first completed and endorsed contribution will appear on your public impact CV."}</p>
-          <div class="row" style="--gap:8px">${btn("View my impact CV", `#profile/${uid}`, "secondary sm")}${btn("Edit profile", "#workspace/profile", "secondary sm")}</div>
-        </section>
+      <aside class="stack" style="--gap:16px">
+        <section class="card jw-box"><h2>This month’s hours</h2><p class="jw-big"><span class="serif">${mh.used}</span> <span class="muted">${tf("of {n} hours given", { n: String(monthTotal) })}</span></p><span class="jw-meter"><i style="width:${monthTotal ? Math.min(100, Math.round((mh.used / monthTotal) * 100)) : 0}%"></i></span><p class="jw-legend"><span>${tf("{n} handed over", { n: String(mh.used) })}</span><strong>${tf("{n} left to give", { n: String(mh.left) })}</strong></p>${mh.extra ? `<p class="small ih-extra">+${mh.extra} <span>extra hours added this month</span></p>` : ""}<p class="small muted">${tf("You give {n} hours each month.", { n: String(mh.base) })}</p><div class="jw-box-acts"><button class="btn secondary sm" type="button" data-action="extra-hours">Add extra hours</button><button class="link-btn small" type="button" data-action="hours-change">Change monthly hours</button></div></section>
+        <section class="card jw-box"><h2>Your impact CV</h2><p class="jw-status"><span class="jw-dot${p.published && p.review_status === "approved" ? "" : " off"}"></span>${profileState}</p><dl class="jw-kv"><dt>${approvedHours}</dt><dd>hours reviewed by organisations</dd><dt>${completed.length}</dt><dd>${tf("contributions finished, {n} shown", { n: String(shown) })}</dd></dl><div class="jw-box-acts">${btn("View my impact CV", `#profile/${uid}`, "secondary sm")}<a class="link-btn small" href="#workspace/profile">Edit profile</a></div></section>
+        ${savedNeeds.length ? `<section class="card jw-box"><h2>Saved needs</h2><ul class="jw-saved">${savedNeeds.slice(0, 5).map((n) => `<li><a href="#need/${n.id}" data-no-i18n>${e(n.title)}</a><span class="small muted"><span data-no-i18n>${e(n.organisation?.name || "")}</span> · ${tf("{n} hours", { n: String(n.hours) })}</span></li>`).join("")}</ul>${savedNeeds.length > 5 ? `<a class="small" href="#needs">See all needs</a>` : ""}</section>` : ""}
       </aside>
     </div>
-    ${saved.filter((s) => s.need).length ? `<section class="stack"><h2 class="card-title">Saved needs</h2><div class="grid">${saved.filter((s) => s.need).map((s) => needCard(s.need)).join("")}</div></section>` : ""}
   </div>`;
-  return { ...wsShell("Your workspace", html, "#workspace", pendingInv.length + toSign.length), after: () => autoSurvey(surveys, "professional") };
+  return { ...wsShell("Your workspace", html, "#workspace", turn.length), after: () => autoSurvey(surveys, "professional") };
 }
 
 function reviewBanner(p) {
