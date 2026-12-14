@@ -464,15 +464,19 @@ export const check = (name, label, checked = false, required = false) =>
 export const formEnd = (label, extra = "") => `<p class="form-error" role="alert"></p><div class="row">${`<button class="btn" type="submit">${label}</button>`}${extra}</div>`;
 
 // Who handed it over → the handover → who keeps it.
-export function handoverStrip(n, size = 56) {
+// The organisation, Handova in between, and the professional with their name (14 Dec 2026: the organisation comes first,
+// and the same strip shows who is working on a need that is underway). `label` is the word under the Handova mark.
+export function handoverStrip(n, size = 56, label = "handed over") {
   const who = n.contributor || {};
-  const person = who.photo ? `<img class="hs-face" src="${e(who.photo)}" alt="" width="${size}" height="${size}">` : avatar(who.name || "Professional", size);
+  const photo = who.photo && safeURL(who.photo);
+  const person = photo ? `<img class="hs-face" src="${e(photo)}" alt="" width="${size}" height="${size}" loading="lazy" referrerpolicy="no-referrer">` : avatar(who.name || "Professional", size);
   const org = n.organisation || {};
-  const logo = `<span class="hs-org" style="width:${size}px;height:${size}px">${avatar(org.name || "Organisation", size)}${n.logo && safeURL(n.logo) ? `<img src="${e(safeURL(n.logo))}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}</span>`;
-  return `<div class="h-strip" role="img" aria-label="${e(who.name || "A professional")} handed this over to ${e(org.name || "the organisation")}">
-    <span class="hs-end">${person}<span class="hs-cap">${e(String(who.name || "").split(" ")[0])}</span></span>
-    <i class="hs-line"></i><span class="hs-mark">${mark(30)}<span class="hs-cap">handed over</span></span><i class="hs-line"></i>
-    <span class="hs-end">${logo}<span class="hs-cap">${e(org.name || "")}</span></span>
+  const logoUrl = n.logo || org.logo_url || org.logo;
+  const logo = `<span class="hs-org" style="width:${size}px;height:${size}px">${avatar(org.name || "Organisation", size)}${logoUrl && safeURL(logoUrl) ? `<img src="${e(safeURL(logoUrl))}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}</span>`;
+  return `<div class="h-strip" role="img" aria-label="${e(org.name || "The organisation")} · ${e(label)} · ${e(who.name || "a professional")}">
+    <span class="hs-end">${logo}<span class="hs-cap" data-no-i18n>${e(org.name || "")}</span></span>
+    <i class="hs-line"></i><span class="hs-mark">${mark(30)}<span class="hs-cap">${label}</span></span><i class="hs-line"></i>
+    <span class="hs-end">${person}<span class="hs-cap" data-no-i18n>${e(who.name || "")}</span></span>
   </div>`;
 }
 
@@ -489,7 +493,7 @@ export function needCard(n) {
   const kind = coverKind(n.skills, n.title);
   const place = [org.city || n.location, org.country || n.country].filter(Boolean).join(", ");
   return `<a class="card flush card-link need-card${n.handed ? " handed" : ""}" href="${n.handed ? `#organisations/${e(n.org_id)}` : `#need/${e(n.id)}`}">
-  ${n.handed ? handoverStrip(n) : n.example && !(org.logo || org.logo_url) ? cover(kind) : orgCover(org)}
+  ${n.handed ? handoverStrip(n) : n.person ? handoverStrip({ organisation: org, contributor: n.person }, 56, n.progress === "handed_over" ? "handed over" : "working on it") : n.example && !(org.logo || org.logo_url) ? cover(kind) : orgCover(org)}
   <div class="card-body">
     <div class="row between">${n.handed ? `<span class="small muted">Handed over by ${e(n.contributor.name.split(" ")[0])}</span>` : n.example ? exampleBadge() : `<span class="small muted">Posted ${date(n.published_at || n.created_at, { day: "numeric", month: "short" })}</span>`}${n.handed ? "" : pill(...(NEED_STATE[n.progress] || (n.status === "open" ? NEED_STATE.open : ["Closed", "grey"])))}</div>
     <span class="small muted">${e(org.name || "Organisation")}${place ? " · " + e(place) : ""}</span>
