@@ -633,6 +633,8 @@ export async function profile(id) {
       .filter((x) => !x.hidden_by_handova).map((x) => ({ id: x.id, need_id: x.need_id, need_title: x.scope?.need_title || "", organisation_id: x.organisation?.id, organisation: x.organisation?.name || x.scope?.organisation || "", organisation_country: x.organisation?.country, logo_url: x.organisation?.logo_url, started: [x.talent_signed_at, x.org_signed_at].sort().pop(), shown: x.show_in_progress !== false }))
     : (await result(db.rpc("public_in_progress", { p_user: id })).catch(() => [])).map((x) => ({ ...x, shown: true }));
   const live = ex ? [] : await result(db.rpc("public_contributions_v2", { p_user: id })).catch(() => result(db.rpc("public_contributions", { p_user: id }))).catch(() => []);
+  // Each organisation's own logo and page on its contributions (14 Dec 2026), as on need cards.
+  if (live.length) { const orgsOf = await result(db.rpc("public_contribution_orgs", { p_user: id })).catch(() => []); for (const c of live) { const o = (orgsOf || []).find((x) => x.id === c.id); if (o) { c.org_logo = c.org_logo || o.logo_url || ""; c.org_page = c.org_page || (o.organisation_id ? `#organisations/${o.organisation_id}` : ""); } } }
   // Contributions the professional took off their CV: live ones are private, earlier ones are listed in cv_hidden.
   const hiddenIds = new Set(p.cv_hidden || []);
   const vis = owner && live.length ? Object.fromEntries((await result(db.from("engagements").select("id,public").eq("user_id", id)).catch(() => [])).map((x) => [x.id, x.public])) : {};
