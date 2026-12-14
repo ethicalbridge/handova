@@ -271,3 +271,44 @@ test("Handova rejects a need with a message, and the organisation sees why and c
   await page.goto(`/#org/need/${ID}`);
   await expect(page).toHaveURL(new RegExp(`#org/needs/${ID}`));
 });
+
+test("after both sign, the organisation proposes a call and the professional confirms it in their own time", async ({ page }) => {
+  const CONV = "00000000-0000-4000-8000-0000000000c1", ENG = "00000000-0000-4000-8000-0000000000e1";
+  await signIn(page, "org@example.test");
+  // A signed contribution between the seeded organisation and professional, with its conversation.
+  await mockDb(page, ({ need, talent, conv, eng }) => {
+    const db = JSON.parse(localStorage.getItem("ia-mock-db-v1"));
+    const now = new Date().toISOString(), org = db.organisations[0];
+    db.conversations.push({ id: conv, need_id: need, user_id: talent, status: "open", closed_reason: "", closed_at: null, created_at: now });
+    db.engagements.push({ id: eng, need_id: need, organisation_id: org.id, user_id: talent, terms_version: "contribution-2026-10-v3", scope: { need_title: "Create an accessible outcome report", hours: 8, organisation: org.name, talent: "Amina Okoro" }, talent_signed_at: now, org_signed_at: now, status: "active", first_call_at: null, created_at: now });
+    db.user_settings = (db.user_settings || []).filter((r) => r.user_id !== talent).concat({ user_id: talent, email_notifications: true, time_zone: "Asia/Singapore" });
+    localStorage.setItem("ia-mock-db-v1", JSON.stringify(db));
+  }, { need: NEED, talent: TALENT, conv: CONV, eng: ENG });
+  await page.goto(`/#conversation/${CONV}`);
+  await page.reload();
+  await page.locator("[data-action=plan-call]").first().click();
+  const form = page.locator("form[data-form=plan-call]");
+  const day = new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10);
+  await form.locator("[name=day]").fill(day);
+  await form.locator("[name=time]").fill("10:00");
+  // Typed in Nairobi time (the browser's), shown for the professional in Singapore: 5 hours later.
+  await expect(form.locator(".plan-preview")).toContainText("15:00");
+  await form.locator("[name=link]").fill("https://evil.example.com/x");
+  await form.locator("[type=submit]").click();
+  await expect(form.locator(".field-error")).toContainText("Google Meet");
+  await form.locator("[name=link]").fill("https://meet.google.com/abc-defg-hij");
+  await form.locator("[type=submit]").click();
+  await expect(toast(page)).toContainText("can confirm it or suggest another time");
+  await expect(page.locator(".call-card.proposed")).toContainText("You proposed a call");
+
+  await signOut(page);
+  await signIn(page, "talent@example.test");
+  await page.goto("/#workspace");
+  const turn = page.locator(".jw-card").filter({ hasText: "Confirm your first call" });
+  await expect(turn).toContainText("15:00–15:45");
+  await turn.locator("[data-action=meeting-confirm]").click();
+  await expect(toast(page)).toContainText("Confirmed");
+  await page.goto(`/#conversation/${CONV}`);
+  await expect(page.locator(".call-card.confirmed")).toContainText("Join Google Meet");
+  await expect(page.locator(".call-next")).toContainText("Next call");
+});

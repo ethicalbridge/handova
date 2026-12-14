@@ -14,6 +14,8 @@ const DAY = 864e5, HOUR = DAY / 24;
 // Dates come as ISO strings or as "2026-11-11 03:43:47.8+00" from text columns.
 const t = (x) => (x ? new Date(String(x).replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00")).getTime() : null);
 const short = (d) => (d ? date(d, { day: "numeric", month: "short" }) : "");
+// The first-call step from admin_first_calls (14 Dec 2026): state and date only, never times or links.
+const firstCallText = (f) => (!f ? "" : f.state === "held" ? `<span>first call held</span> ${short(f.on_date)}` : f.state === "booked" ? `<span>first call booked for</span> ${short(f.on_date)}` : f.state === "proposed" ? "<span>first call proposed, not answered yet</span>" : "<span>no first call planned yet</span>");
 const WHO_LETTER = { H: "Handova", O: "Organisation", P: "Professional" };
 const whoDots = (who) => [...who].map((k) => `<span class="pg-letter pg-letter-${k}" title="${WHO_LETTER[k]}"><span aria-hidden="true">${k}</span><span class="visually-hidden">${WHO_LETTER[k]}</span></span>`).join("");
 // "under 1 hour", "5 hours", "2.5 days", "12 days".
@@ -203,7 +205,7 @@ function card(kind, j, typical) {
     orgs: () => [e(x.country || ""), `${x.needs} ${x.needs === 1 ? "<span>need</span>" : "<span>needs</span>"}`, x.last_sign_in ? `<span>last signed in</span> ${short(x.last_sign_in)}` : ""],
     needs: () => [`<span data-no-i18n>${e(x.org || "")}</span>`, `${x.apps} ${x.apps === 1 ? "<span>application</span>" : "<span>applications</span>"}${x.apps_pending ? ` (${x.apps_pending} <span>not answered</span>)` : ""}`, x.deadline ? `<span>apply by</span> ${short(x.deadline)}` : ""],
     pros: () => [e(x.country || ""), `${x.apps} ${x.apps === 1 ? "<span>application</span>" : "<span>applications</span>"}`, x.last_sign_in ? `<span>last signed in</span> ${short(x.last_sign_in)}` : ""],
-    contribs: () => [`<span data-no-i18n>${e(x.org || "")} · ${e(x.pro || "")}</span>`, Number(x.hours_logged) ? `${Number(x.hours_logged)} <span>hours logged</span>` : "", x.last_message_at ? `<span>last message</span> ${short(x.last_message_at)}` : ""],
+    contribs: () => [`<span data-no-i18n>${e(x.org || "")} · ${e(x.pro || "")}</span>`, firstCallText(x.first_call), Number(x.hours_logged) ? `${Number(x.hours_logged)} <span>hours logged</span>` : "", x.last_message_at ? `<span>last message</span> ${short(x.last_message_at)}` : ""],
   }[kind]().filter(Boolean).join(" · ");
   const slow = j.steps.some((s) => (compare(s, typical[s.key]).r || 0) > 1.5);
   const whos = [...new Set(items.flatMap((i) => [...i.who]))];
@@ -225,7 +227,8 @@ function card(kind, j, typical) {
 
 export async function progress() {
   if (!state.isAdmin) return { title: "Progress", html: `<div class="wrap page-head">${eyebrow("Admin")}<h1>Administrators only</h1></div>` };
-  const d = await result(db.rpc("admin_progress"));
+  const [d, firstCalls] = await Promise.all([result(db.rpc("admin_progress")), result(db.rpc("admin_first_calls")).catch(() => [])]);
+  for (const c of d.contribs || []) c.first_call = (firstCalls || []).find((f) => f.engagement_id === c.id) || null;
   const { out, typical } = journeys(d);
   const rank = (j) => { const items = [...j.steps.filter((s) => s.waiting).map((s) => verdict(s, typical[s.key])), ...j.extras.map((x) => verdict({ ...x, reminders: [] }, null))]; return items.length ? Math.min(...items.map((v) => v.rank)) : 9; };
   const oldest = (j) => Math.max(0, ...j.steps.filter((s) => s.waiting).map((s) => s.dur));

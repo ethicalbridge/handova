@@ -1,6 +1,7 @@
 import { db, state, result, e, openDialog, closeDialog, toast, go, withForm, invalidMessage, fieldError, fieldErrors, fieldProblem, val, loadSession } from "../core.js";
 import { icon, avatar, eyebrow, empty, btn, back, status, pill, field, select, check, formEnd, needCard, tags, languagePicker, skillPicker, dropdown, countrySelect } from "../ui.js";
 import { zoneSelect, labelFor } from "../tz.js";
+import { upcomingCalls, upcomingBox, slotHtml, confirmActions, waitingForMe, whenText, joinLink } from "../meetings.js";
 import { profileForm, orgForm, identityCard, orgResignForm, proResignForm, needsResign, loadPersonState, suspendedBanner } from "./account.js";
 import { list, languages, date, plural, today, SKILL_GROUPS, extraThisMonth, monthHours, waitingState, safeURL } from "../utils.js";
 import { getLang, t, tf, locale } from "../i18n.js";
@@ -54,11 +55,12 @@ export async function workspace(sub, params = new URLSearchParams()) {
   if (sub === "profile") {
     return wsShell("Edit profile", `<div class="stack" style="--gap:20px">${back("Back to workspace", "#workspace")}${eyebrow("Your profile")}<h1 style="font-size:clamp(2rem,3.6vw,3rem)">Edit your profile</h1>${suspendedBanner()}${reviewBanner(p)}${profileForm({ ...p, career_stage: priv?.career_stage || "", student: studentOf(priv, p), partnerUnis: await result(db.rpc("partner_universities")).catch(() => []) || [] })}</div>`, "#workspace/profile");
   }
-  const [apps, invites, engagements, saved] = await Promise.all([
+  const [apps, invites, engagements, saved, calls] = await Promise.all([
     result(db.from("applications").select("*, need:needs(id,title,organisation:organisations(name,logo_url))").eq("user_id", uid).order("created_at", { ascending: false })),
     result(db.from("invitations").select("*, need:needs(id,title,hours,arrangement,organisation:organisations(name,country,logo_url))").eq("user_id", uid).order("created_at", { ascending: false })),
     result(db.from("engagements").select("*, organisation:organisations(name,logo_url)").eq("user_id", uid).order("created_at", { ascending: false })),
     result(db.from("saved_needs").select("need:needs(*, organisation:organisations(name,city,country))").eq("user_id", uid)),
+    upcomingCalls(),
   ]);
   const engIds = engagements.map((x) => x.id);
   const hours = engIds.length ? await result(db.from("hours").select("*").in("engagement_id", engIds).order("work_date", { ascending: false })) : [];
@@ -89,7 +91,7 @@ export async function workspace(sub, params = new URLSearchParams()) {
   const hoursBar = (x) => { const a = engHours(x), total = Number(x.scope?.hours) || 0, w = pending(x); return `<div class="jw-hours"><span class="jw-bar"><i style="width:${total ? Math.min(100, Math.round((a / total) * 100)) : 0}%"></i></span><span>${tf("{a} of {b} hours approved", { a: String(a), b: String(total) })}${w ? ` · ${tf("{n} waiting for review", { n: String(w) })}` : ""}</span></div>`; };
   const jcard = (tone, tagsHtml, title, body, actions) => `<article class="card jw-card ${tone}"><div class="jw-tags">${tagsHtml}</div><h3>${title}</h3>${body}<div class="jw-actions">${actions}</div></article>`;
   const surveyOf = (id) => surveys.find((s) => s.engagement_id === id);
-  const turn = [];
+  const turn = [], shownCalls = new Set();
 
   for (const x of active) {
     if (x.talent_delivered_at || hoursReadyAt(x, hours)) continue; // waiting on the organisation
@@ -103,14 +105,32 @@ export async function workspace(sub, params = new URLSearchParams()) {
         `${needLine(title, e(org))}${h.review_note ? `<p class="jw-note clay"><span>Their note:</span> <q data-no-i18n>${e(h.review_note)}</q></p>` : ""}${hoursBar(x)}${steps(3, "u")}`,
         `<a class="btn clay sm" href="#agreement/${x.id}">Correct the entry</a>${logBtn("secondary")}${deliver}`));
     } else if (!x.first_call_at) {
-      turn.push(jcard("mine", pill("Signed by both"), tf("Plan your first call with {org}", { org }),
-        `${needLine(title, e(org))}<p class="small muted">30–45 minutes to meet and agree how you’ll work. The call counts as time on this contribution.</p>${hoursBar(x)}${steps(3)}`,
-        `${btn("Message them", `#conversation-for/${x.need_id}/${uid}`, "sm")}<button class="btn secondary sm" type="button" data-action="first-call" data-id="${x.id}">Record what we agreed</button>${logBtn("secondary")}${deliver}`));
+      // Calls (14 Dec 2026): a proposal to answer, a booked call, or one waiting for the organisation (under Waiting on others).
+      const cs = calls.filter((r) => r.engagement_id === x.id), forMe = cs.find(waitingForMe), booked = cs.find((r) => r.status === "confirmed");
+      const chat = (r) => `<a class="link-btn" href="#conversation/${r.conversation_id}">Open the conversation</a>`;
+      if (forMe) {
+        shownCalls.add(forMe.id);
+        turn.push(jcard("mine", pill(forMe.replaces_id ? "New time suggested" : "Call proposed", "ochre"), tf("Confirm your first call with {org}", { org }),
+          `${needLine(title, e(org))}${slotHtml(forMe)}${steps(3)}`, `${confirmActions(forMe)}<span class="jw-sp"></span>${chat(forMe)}`));
+      } else if (booked) {
+        turn.push(jcard("mine", pill("First call booked"), tf("First call with {org}: {when}", { org, when: whenText(booked) }),
+          `${needLine(title, e(org))}${slotHtml(booked)}<p class="small muted">It counts as held once it ends, and the call counts as time on this contribution.</p>${hoursBar(x)}${steps(3)}`,
+          `${joinLink(booked)}${btn("Open the conversation", `#conversation/${booked.conversation_id}`, "secondary sm")}${logBtn("secondary")}${deliver}`));
+      } else if (!cs.length) {
+        turn.push(jcard("mine", pill("Signed by both"), tf("Plan your first call with {org}", { org }),
+          `${needLine(title, e(org))}<p class="small muted">30–45 minutes to meet and agree how you’ll work. The call counts as time on this contribution.</p>${hoursBar(x)}${steps(3)}`,
+          `<button class="btn sm" type="button" data-action="plan-call-for" data-need="${x.need_id}" data-user="${uid}">${icon("calendar", 16)}<span>Plan a call</span></button><button class="btn secondary sm" type="button" data-action="first-call" data-id="${x.id}">Record a call you already had</button>${logBtn("secondary")}${deliver}`));
+      }
     } else {
       turn.push(jcard("mine", pill("Working"), tf("Log your time on {need}", { need: title || "" }),
         `${needLine("", e(org), p.published && p.review_status === "approved" ? `<a href="#profile/${uid}">${x.show_in_progress === false ? "hidden from your profile" : "shown on your profile as in progress"}</a>` : "")}${hoursBar(x)}${steps(3)}`,
         `${logBtn("")}${btn("Message them", `#conversation-for/${x.need_id}/${uid}`, "secondary sm")}${deliver}`));
     }
+  }
+  // Other calls waiting for an answer (check-ins after the first call).
+  for (const r of calls.filter((r) => waitingForMe(r) && !shownCalls.has(r.id))) {
+    turn.push(jcard("mine", pill(r.replaces_id ? "New time suggested" : "Call proposed", "ochre"), tf("Confirm the call with {org}", { org: r.other_name }),
+      `${needLine(r.need_title)}${slotHtml(r)}`, `${confirmActions(r)}<span class="jw-sp"></span><a class="link-btn" href="#conversation/${r.conversation_id}">Open the conversation</a>`));
   }
   for (const x of fresh) {
     const sv = surveyOf(x.id), org = orgOf(x);
@@ -159,6 +179,11 @@ export async function workspace(sub, params = new URLSearchParams()) {
   for (const a of apps.filter((a) => a.status === "pending")) {
     waits.push([a.created_at, jwait(a.need?.organisation, tf("{org} to choose someone", { org: orgOf(a) }), `${needLine(a.need?.title)}<p class="jw-since"><span class="jw-clock">${icon("clock", 14)} ${tf("You applied {date}", { date: date(a.created_at, { day: "numeric", month: "short" }) })}</span></p>`, steps(0, "w"), `${msgLink(a.need_id)}<button class="link-btn quiet" type="button" data-action="withdraw" data-id="${a.id}">Withdraw</button>`)]);
   }
+  // Calls I proposed that the organisation hasn't answered yet.
+  for (const r of calls.filter((r) => r.status === "proposed" && !waitingForMe(r))) {
+    const x = engagements.find((y) => y.id === r.engagement_id);
+    waits.push([r.starts_at, jwait(x?.organisation, tf("{org} to confirm your proposed call", { org: r.other_name }), `${needLine(r.need_title)}<p class="jw-since"><span class="jw-clock">${icon("calendar", 14)} ${tf("{when}, your time", { when: whenText(r) })}</span></p>`, "", `<a class="link-btn" href="#conversation/${r.conversation_id}">Open the conversation</a>`)]);
+  }
   waits.sort((a, b) => (a[0] < b[0] ? 1 : -1));
 
   // Finished: the record, and the impact CV choice. Closed applications fold away underneath.
@@ -204,6 +229,7 @@ export async function workspace(sub, params = new URLSearchParams()) {
         ${finRows.length || closedRows.length ? `<section class="stack" style="--gap:12px"><div class="jw-sec-h hist"><h2>Finished ${finRows.length ? `<span class="jw-count">${finRows.length}</span>` : ""}</h2>${finRows.length ? `<a href="#profile/${uid}">See your impact CV</a>` : ""}</div><p class="jw-sec-sub">${finRows.length ? "Your record. You choose which contributions appear on your public impact CV." : ""}</p><div class="card jw-fins">${finRows.join("")}${closedRows.length ? `<details class="jw-closed"><summary><strong>Closed</strong> <span class="muted">· ${closedSummary}</span></summary><ul>${closedRows.join("")}</ul></details>` : ""}</div></section>` : ""}
       </div>
       <aside class="stack" style="--gap:16px">
+        ${upcomingBox(calls)}
         <section class="card jw-box"><h2>This month’s hours</h2><p class="jw-big"><span class="serif">${mh.used}</span> <span class="muted">${tf("of {n} hours given", { n: String(monthTotal) })}</span></p><span class="jw-meter"><i style="width:${monthTotal ? Math.min(100, Math.round((mh.used / monthTotal) * 100)) : 0}%"></i></span><p class="jw-legend"><span>${tf("{n} handed over", { n: String(mh.used) })}</span><strong>${tf("{n} left to give", { n: String(mh.left) })}</strong></p>${mh.extra ? `<p class="small ih-extra">+${mh.extra} <span>extra hours added this month</span></p>` : ""}<p class="small muted">${tf("You give {n} hours each month.", { n: String(mh.base) })}</p><div class="jw-box-acts"><button class="btn secondary sm" type="button" data-action="extra-hours">Add extra hours</button><button class="link-btn small" type="button" data-action="hours-change">Change monthly hours</button></div></section>
         <section class="card jw-box"><h2>Your impact CV</h2><p class="jw-status"><span class="jw-dot${p.published && p.review_status === "approved" ? "" : " off"}"></span>${profileState}</p><dl class="jw-kv"><dt>${approvedHours}</dt><dd>hours reviewed by organisations</dd><dt>${completed.length}</dt><dd>${tf("contributions finished, {n} shown", { n: String(shown) })}</dd></dl><div class="jw-box-acts">${btn("View my impact CV", `#profile/${uid}`, "secondary sm")}<a class="link-btn small" href="#workspace/profile">Edit profile</a></div></section>
         ${savedNeeds.length ? `<section class="card jw-box"><h2>Saved needs</h2><ul class="jw-saved">${savedNeeds.slice(0, 5).map((n) => `<li><a href="#need/${n.id}" data-no-i18n>${e(n.title)}</a><span class="small muted"><span data-no-i18n>${e(n.organisation?.name || "")}</span> · ${tf("{n} hours", { n: String(n.hours) })}</span></li>`).join("")}</ul>${savedNeeds.length > 5 ? `<a class="small" href="#needs">See all needs</a>` : ""}</section>` : ""}
@@ -295,8 +321,10 @@ async function loadOrg(o) {
   ]) : [[], [], []];
   const engIds = engs.map((x) => x.id);
   const hours = engIds.length ? await result(db.from("hours").select("*").in("engagement_id", engIds).order("work_date")) : [];
-  const surveys = (await result(db.rpc("survey_pending")).catch(() => [])).filter((x) => x.kind === "organisation");
-  return { needs, apps, invites, engs, hours, surveys };
+  const [surveyRows, calls] = await Promise.all([result(db.rpc("survey_pending")).catch(() => []), upcomingCalls()]);
+  const surveys = (surveyRows || []).filter((x) => x.kind === "organisation");
+  // Calls (14 Dec 2026): only this organisation's.
+  return { needs, apps, invites, engs, hours, surveys, calls: calls.filter((r) => r.my_side === "organisation" && needs.some((n) => n.id === r.need_id)) };
 }
 
 const hoursRow = (h, x, n) => `<div class="todo-row"><div class="stack" style="--gap:4px;min-width:0"><strong>${personName(x)} logged ${Number(h.hours)} ${Number(h.hours) === 1 ? "hour" : "hours"} on ${quoted(n?.title || x?.scope?.need_title || "")}</strong><span class="small muted">${parts([date(h.work_date), `please review by ${date(addDays(h.created_at, 14))}`])}</span><p class="small" data-no-i18n>${e(h.description)}</p></div><div class="todo-actions"><button class="btn sm" type="button" data-action="hours-approve" data-id="${h.id}">Approve</button><button class="btn secondary sm" type="button" data-action="hours-changes" data-id="${h.id}">Ask for changes</button></div></div>`;
@@ -379,19 +407,22 @@ export async function org(sub, id) {
   return { ...shell(`<div class="stack" style="--gap:22px">${head("To do", postBtn)}${switcher}${banner}
     ${surveyAsk(data.surveys || [], "organisation")}
     <section class="card stack" style="--gap:6px"><h2 class="card-title">Waiting for you</h2>${todo.length ? `<div>${todo.map((t) => t.html).join("")}</div>` : none}</section>
+    ${upcomingBox(data.calls || [], { limit: 8 })}
     ${waiting.length ? `<section class="card stack" style="--gap:10px"><h2 class="card-title">Waiting for others</h2><p class="small muted">For your information. No action needed.</p><ul class="wait-list">${waiting.join("")}</ul></section>` : ""}
   </div>`), after: () => autoSurvey(data.surveys || [], "organisation") };
 }
 
 // Everything the organisation needs to act on, most urgent first.
-function todoItems(o, { needs, apps, engs, hours, surveys = [] }) {
+function todoItems(o, { needs, apps, engs, hours, surveys = [], calls = [] }) {
   const need = (nid) => needs.find((n) => n.id === nid);
   const out = [];
+  // A call the professional proposed, waiting for the organisation's answer.
+  for (const r of calls.filter(waitingForMe)) out.push({ html: todoRow(tf("Confirm the call with {name}", { name: e(r.other_name) }), `${quoted(r.need_title)} · <span>${e(tf("{when}, your time", { when: whenText(r) }))}</span>`, confirmActions(r)) });
   for (const x of engs.filter((y) => dueSince(y, hours))) {
     const since = dueSince(x, hours), waitingH = hours.some((h) => h.engagement_id === x.id && h.status === "pending");
     out.push({ html: todoRow(`Finish and endorse ${personName(x)}’s work`, `${quoted(x.scope?.need_title || need(x.need_id)?.title || "")} · <span>${x.talent_delivered_at ? `${personName(x)} says everything is delivered` : "All agreed hours are approved"}</span>${daysSince(since) > 14 ? ` · <span style="color:var(--clay-ink);font-weight:600">New needs are paused until you do this</span>` : ""}`, waitingH ? btn("Review hours first", `#org/needs/${x.need_id}`, "secondary sm") : `<button class="btn sm" type="button" data-action="complete" data-id="${x.id}">Finish and endorse</button>`) });
   }
-  for (const x of engs.filter((y) => y.status === "active" && !y.first_call_at && !dueSince(y, hours))) out.push({ html: todoRow(`Plan your first call with ${personName(x)}`, `${quoted(x.scope?.need_title || need(x.need_id)?.title || "")} · <span>a 30–45 minute call to agree dates and how you’ll review drafts</span>`, `${x.user_id ? btn("Messages", `#conversation-for/${x.need_id}/${x.user_id}`, "sm") : ""}<button class="btn secondary sm" type="button" data-action="first-call" data-id="${x.id}">Record what we agreed</button>`) });
+  for (const x of engs.filter((y) => y.status === "active" && !y.first_call_at && !dueSince(y, hours) && !calls.some((r) => r.engagement_id === y.id))) out.push({ html: todoRow(`Plan your first call with ${personName(x)}`, `${quoted(x.scope?.need_title || need(x.need_id)?.title || "")} · <span>a 30–45 minute call to agree dates and how you’ll review drafts</span>`, `${x.user_id ? `<button class="btn sm" type="button" data-action="plan-call-for" data-need="${x.need_id}" data-user="${x.user_id}">${icon("calendar", 16)}<span>Plan a call</span></button>` : ""}<button class="btn secondary sm" type="button" data-action="first-call" data-id="${x.id}">Record what we agreed</button>`) });
   for (const x of engs.filter((y) => y.status === "awaiting_signatures" && !y.org_signed_at)) out.push({ html: todoRow(`Sign the agreement with ${personName(x)}`, quoted(x.scope?.need_title || need(x.need_id)?.title || ""), btn("Review and sign", `#agreement/${x.id}`, "sm")) });
   for (const n of needs.filter((y) => y.status === "draft" && y.review_note && !y.declined_at)) out.push({ html: todoRow(`Handova asked for changes to ${quoted(n.title)}`, `<span data-no-i18n>${e(n.review_note)}</span>`, btn("Update need", `#org/need/${n.id}`, "sm")) });
   for (const n of needs) {
@@ -409,8 +440,9 @@ function todoItems(o, { needs, apps, engs, hours, surveys = [] }) {
 }
 
 // Things in motion that are not on the organisation: reassurance that nothing is stuck.
-function waitingItems(o, { needs, apps, invites, engs }, approved) {
+function waitingItems(o, { needs, apps, invites, engs, calls = [] }, approved) {
   const out = [];
+  for (const r of calls.filter((r) => r.status === "proposed" && !waitingForMe(r))) out.push(waitRow(`${tf("Waiting for {name} to confirm the call on {when} (your time).", { name: e(r.other_name), when: e(whenText(r)) })} <a href="#conversation/${r.conversation_id}">${t("Open the conversation")}</a>`));
   for (const n of needs.filter((y) => y.status === "pending")) out.push(waitRow(`Handova is reviewing ${quoted(n.title)}. ${approved ? "We usually reply within two working days." : "It can go live once your organisation is approved."}`));
   for (const x of engs.filter((y) => y.status === "awaiting_signatures" && y.org_signed_at)) out.push(waitRow(`Waiting for ${personName(x)} to sign the agreement for ${quoted(x.scope?.need_title || "")}.`));
   for (const i of invites.filter((y) => y.status === "pending")) out.push(waitRow(`Invitation sent to ${e(i.person?.name || "a professional")} for ${quoted(needs.find((n) => n.id === i.need_id)?.title || "")}. No reply yet.`));
@@ -432,7 +464,8 @@ function needRow(n, st, apps, engs, hours, approved) {
   return `<a class="need-row" href="#org/needs/${n.id}"><span class="stack" style="--gap:4px;min-width:0"><strong data-no-i18n>${e(n.title)}</strong><span class="small muted">${line}</span></span><span class="row" style="--gap:10px;flex-wrap:nowrap">${stagePill(n, st)}${icon("arrow", 18)}</span></a>`;
 }
 
-async function needPage(o, approved, { needs, apps, invites, engs, hours }, id, head) {
+async function needPage(o, approved, { needs, apps, invites, engs, hours, calls = [] }, id, head) {
+  const callsFor = (x) => calls.filter((r) => r.engagement_id === x.id);
   const n = needs.find((x) => x.id === id);
   if (!n) return `<div class="stack" style="--gap:20px">${back("All needs", "#org/needs")}${empty("This need isn’t here", "It may belong to another organisation, or it was removed.", btn("All needs", "#org/needs", "sm"))}</div>`;
   const st = needStage(n, engs);
@@ -476,7 +509,13 @@ async function needPage(o, approved, { needs, apps, invites, engs, hours }, id, 
       else if (x.status === "awaiting_signatures") boxes.push(box("wait", "clock", `Waiting for ${first(x)} to sign`, `You signed on ${date(x.org_signed_at)}. We’ll notify you when ${first(x)} signs. Nothing to do for now.`, msgBtn(x)));
       else if (wh.length) { const due = wh.map((h) => addDays(h.created_at, 14)).sort()[0]; boxes.push(box("", "clock", `Next step: review ${sumH(wh)} ${sumH(wh) === 1 ? "hour" : "hours"} from ${first(x)}`, `Please review by ${date(due)}.`, "", `<div class="next-list">${wh.map((h) => hoursRow(h, x, n)).join("")}</div>`)); }
       else if (dueSince(x, hours)) { const since = dueSince(x, hours); boxes.push(box(daysSince(since) > 14 ? "alert" : "", "check", `Next step: finish and endorse ${first(x)}’s work`, `<span>${x.talent_delivered_at ? `${first(x)} told you on ${date(x.talent_delivered_at)} that everything is delivered. Check the work, then confirm what was handed over and write the endorsement.` : `All ${x.scope?.hours || n.hours} agreed hours are approved. Confirm what was handed over and write the endorsement.`}</span> <span>It’s what ${first(x)} keeps from this work.</span>${daysSince(since) > 14 ? ` <strong>New needs are paused until you do this.</strong>` : ""}`, `<button class="btn sm" type="button" data-action="complete" data-id="${x.id}">Finish and endorse</button>${msgBtn(x)}`)); }
-      else if (!x.first_call_at) boxes.push(box("", "chat", `Next step: meet ${first(x)}`, `<span>Arrange a short first call (30–45 minutes) to get to know each other and plan the work. We’ve put a suggested agenda in your Messages.</span> <span class="small muted">Already agreed everything in writing? You can record that instead.</span>`, `${btn("Plan the call in Messages", `#conversation-for/${x.need_id}/${x.user_id}`, "sm")}<button class="btn secondary sm" type="button" data-action="first-call" data-id="${x.id}">Record what we agreed</button>`));
+      else if (!x.first_call_at && callsFor(x).length) {
+        const cs = callsFor(x), forMe = cs.find(waitingForMe), booked = cs.find((r) => r.status === "confirmed"), mineP = cs.find((r) => r.status === "proposed" && !waitingForMe(r));
+        if (forMe) boxes.push(box("", "calendar", tf("Next step: confirm the call {name} proposed", { name: first(x) }), "", confirmActions(forMe), slotHtml(forMe)));
+        else if (booked) boxes.push(box("ok", "calendar", tf("First call booked: {when}, your time", { when: e(whenText(booked)) }), t("It counts as held once it ends. We’ll email you both 24 hours and 1 hour before."), `${joinLink(booked)}${msgBtn(x)}`, slotHtml(booked)));
+        else if (mineP) boxes.push(box("wait", "clock", tf("Waiting for {name} to confirm the call", { name: first(x) }), tf("You proposed {when}, your time.", { when: e(whenText(mineP)) }), msgBtn(x)));
+      }
+      else if (!x.first_call_at) boxes.push(box("", "chat", `Next step: meet ${first(x)}`, `<span>Arrange a short first call (30–45 minutes) to get to know each other and plan the work. We’ve put a suggested agenda in your Messages.</span> <span class="small muted">Already agreed everything in writing? You can record that instead.</span>`, `${x.user_id ? `<button class="btn sm" type="button" data-action="plan-call-for" data-need="${x.need_id}" data-user="${x.user_id}">${icon("calendar", 16)}<span>Plan a call</span></button>` : ""}<button class="btn secondary sm" type="button" data-action="first-call" data-id="${x.id}">Record what we agreed</button>`));
       else boxes.push(box("ok", "check", "Nothing to do right now", `${first(x)} logs time as they work. We’ll notify you when there are hours to review; please review them within 14 days.`, msgBtn(x)));
     }
   }
@@ -502,7 +541,7 @@ async function needPage(o, approved, { needs, apps, invites, engs, hours }, id, 
     const finish = x.status === "active" && !dueSince(x, hours) ? `<div class="finish-block"><strong>Finished?</strong><p class="small">When ${first(x)} has delivered everything, confirm what was delivered and write a short endorsement. This closes the contribution and the conversation. ${first(x)} reads it first and decides whether to publish it.</p>${wh ? `<p class="small" style="font-weight:600">Review the ${wh} waiting ${wh === 1 ? "hour" : "hours"} first.</p>` : `<button class="btn sm" type="button" data-action="complete" data-id="${x.id}">Mark complete and endorse</button>`}</div>` : "";
     const endorsement = x.status === "completed" && x.endorsement ? `<blockquote class="small" data-no-i18n>“${e(x.endorsement.slice(0, 400))}${x.endorsement.length > 400 ? "…" : ""}”</blockquote>` : "";
     return `<section class="card work-card"><div class="row" style="--gap:12px;flex-wrap:nowrap">${avatar(x.person?.name || x.scope?.talent || "?", 48)}<div class="stack" style="--gap:2px;min-width:0"><span class="small muted">Your work with</span>${x.user_id ? `<a href="#profile/${x.user_id}" class="work-name">${personName(x)}</a>` : `<span class="work-name">${personName(x)}</span>`}</div></div>
-      <ol class="work-steps">${step(signed, "Agreement signed", sigSub)}${step(!!x.first_call_at || x.status === "completed", "First call", x.first_call_at ? `${x.first_call_written ? "Agreed in writing" : "Held"} ${date(x.first_call_at)}` : signed ? "Not recorded yet" : "After you have both signed")}${step(x.status === "completed" || (signed && appr >= total), "Work and hours", hoursSub)}${step(x.status === "completed", "Finish and endorse", finishSub)}</ol>${bar}${endorsement}
+      <ol class="work-steps">${step(signed, "Agreement signed", sigSub)}${step(!!x.first_call_at || x.status === "completed", "First call", x.first_call_at ? `${x.first_call_written ? "Agreed in writing" : "Held"} ${date(x.first_call_at)}` : callsFor(x).some((r) => r.status === "confirmed") ? tf("Booked: {when}, your time", { when: e(whenText(callsFor(x).find((r) => r.status === "confirmed"))) }) : callsFor(x).length ? t("Proposed, waiting for an answer") : signed ? "Not recorded yet" : "After you have both signed")}${step(x.status === "completed" || (signed && appr >= total), "Work and hours", hoursSub)}${step(x.status === "completed", "Finish and endorse", finishSub)}</ol>${bar}${endorsement}
       <div class="row" style="--gap:8px">${live ? btn("Messages", `#conversation-for/${x.need_id}/${x.user_id}`, "secondary sm") : ""}${btn("Agreement and time log", `#agreement/${x.id}`, "secondary sm")}</div>
       ${finish}
       ${live && hoursReadyAt(x, hours) && x.status === "active" ? `<p class="small muted work-foot">All agreed hours are approved, so this contribution can’t be ended early. Problem with what was delivered? Talk to ${first(x)} first, or <button class="link-btn" type="button" data-action="report" data-type="contribution" data-id="${x.id}">Report a concern</button> and Handova will help.</p>` : live ? `<p class="small muted work-foot">Problem with the work? Talk to ${first(x)} first. If it can’t go ahead: <button class="link-btn danger-link" type="button" data-action="end-engagement" data-id="${x.id}">End this contribution</button> · Something unsafe? <button class="link-btn" type="button" data-action="report" data-type="contribution" data-id="${x.id}">Report a concern</button></p>` : ""}
@@ -617,12 +656,13 @@ export async function submitRevise(form) {
 }
 
 // After the first call (or agreeing in writing): post a summary to Messages so both have the same record.
-export function firstCallDialog(id) {
+// heldDate: the first call was planned on Handova and is already marked held, so only the summary is asked for.
+export function firstCallDialog(id, heldDate = "") {
   const keep = [["Handova Messages only", "Handova Messages only"], ["Messages, plus email", "Messages, plus email"], ["Messages, plus another app", "Messages, plus another app"]];
-  openDialog("Record what we agreed", `<form class="form" data-form="first-call" data-id="${e(id)}" novalidate>
+  openDialog(heldDate ? "Write what we agreed" : "Record what we agreed", `<form class="form" data-form="first-call" data-id="${e(id)}" novalidate>
     <p class="muted">This posts a short summary to your Messages, so you both have the same written record. The other person can reply to confirm or correct it.</p>
-    ${field("call_date", "Date of your first call", { type: "date", value: today(), attrs: `max="${today()}"` })}
-    ${check("written", "We agreed everything in writing, without a call")}
+    ${heldDate ? `<input type="hidden" name="call_date" value="${e(heldDate)}">` : `${field("call_date", "Date of your first call", { type: "date", value: today(), attrs: `max="${today()}"` })}
+    ${check("written", "We agreed everything in writing, without a call")}`}
     ${field("delivery", "Delivery date", { type: "date", required: true })}
     ${field("contact", "Contact person at the organisation", { required: true, attrs: 'maxlength="120"', hint: "Name and role only." })}
     ${field("review", "How drafts will be reviewed", { type: "textarea", required: true, attrs: 'maxlength="600"' })}
