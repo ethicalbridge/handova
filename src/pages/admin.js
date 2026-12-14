@@ -78,7 +78,7 @@ export async function admin() {
     result(db.from("profiles").select(PROFILE_COLS).eq("review_status", "pending").order("updated_at")),
     loadReports(),
     result(db.from("engagements").select("id,status,scope,created_at,completed_at,followup_due,followup_in_use,organisation_id,user_id").order("created_at", { ascending: false }).limit(200)),
-    result(db.from("needs").select("id,status,created_at,organisation_id")),
+    result(db.from("needs").select("id,status,created_at,organisation_id,declined_at")),
     result(db.from("organisations").select("id,status")).catch(() => []),
     result(db.from("profiles").select("user_id,review_status,published")),
     result(db.from("agreement_signatures").select("user_id,kind,organisation_id,signer_role,version,full_name,signed_at,hours_committed,email").order("signed_at", { ascending: false }).limit(1000)).catch(() => []),
@@ -240,7 +240,7 @@ const ACCOUNT_SEGS = [
   ["approved", "teal", ["public", "org_approved"], "Approved", "Approved"],
   ["stopped", "grey", ["suspended", "closed", "rejected", "unpublished", "org_suspended", "org_rejected"], "Stopped", "Stopped"],
 ];
-const NEED_ROWS = [["draft", "Drafts", "grey"], ["pending", "Waiting for review", "clay"], ["open", "Open, no applications yet", "ochre"], ["applications", "Open, professionals applied", "ochre"], ["open_more", "Open, more places left", "ochre"], ["deadline_passed", "Apply-by date passed", "ochre"], ["chosen", "Professional chosen", "teal"], ["in_progress", "In progress", "teal"], ["handed_over", "Handed over", "teal"], ["closed", "Closed", "grey"]];
+const NEED_ROWS = [["draft", "Drafts", "grey"], ["pending", "Waiting for review", "clay"], ["open", "Open, no applications yet", "ochre"], ["applications", "Open, professionals applied", "ochre"], ["open_more", "Open, more places left", "ochre"], ["deadline_passed", "Apply-by date passed", "ochre"], ["chosen", "Professional chosen", "teal"], ["in_progress", "In progress", "teal"], ["handed_over", "Handed over", "teal"], ["closed", "Closed", "grey"], ["rejected", "Rejected", "grey"]];
 const LIVE_WAITING = ["open", "applications", "open_more", "deadline_passed", "chosen"];
 const CONTRIB_GROUPS = [["awaiting_signatures", "Awaiting signatures", "ochre"], ["active", "In progress", "outline"], ["completed", "Completed", "teal"], ["ended", "Ended early", "grey"]];
 const ORG_STATUS = [["approved", "approved"], ["pending", "under review"], ["changes_requested", "changes requested"], ["suspended", "suspended"], ["rejected", "not approved"]];
