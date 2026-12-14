@@ -1461,7 +1461,7 @@ function kickoffMessage(e) {
   const s = D.contribution_signatures.find((x) => x.engagement_id === e.id && x.party === "organisation");
   const focal = s ? ((s.focal_point_name || "") + (s.focal_point_contact ? ` (${s.focal_point_contact})` : "")).trim() || null : null;
   const body = [
-    "You have both signed. The next step is a short first call (30–45 minutes) to meet and plan the work. Reply here with two or three times that suit you, and say your time zone. Audio only is fine if data is limited.",
+    "You have both signed. The next step is a short first call (30–45 minutes) to meet and plan the work. Tap “Plan a call” below to propose a day and time: you each see it in your own time zone. Audio only is fine if data is limited.",
     "",
     "On the call, agree:",
     `1. Goal: what the finished work looks like and how ${org} will keep using it after handover.`,
@@ -1473,7 +1473,7 @@ function kickoffMessage(e) {
     "7. Information and access: what is needed, shared through a secure channel the organisation chooses, and when access ends. Never passwords or card details.",
     `8. Safeguarding: ${focal ? "the focal point is " + focal : "the organisation's safeguarding focal point is named on the agreement page"}. Agree how either of you raises a concern.`,
     "",
-    `Don't record the call or use AI note-takers unless everyone agrees at the start, and don't show anything about the people ${org} supports. After the call, one of you taps "Record what we agreed" so you both have the same written record.`,
+    `Don't record the call or use AI note-takers unless everyone agrees at the start, and don't show anything about the people ${org} supports. After the call, one of you posts a short summary from the agreement page, so you both have the same written record.`,
   ].join("\n");
   postMessage(c, null, body.slice(0, 4000), "system");
 }

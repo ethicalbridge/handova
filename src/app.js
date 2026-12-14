@@ -6,6 +6,7 @@ import { initConsent, trackPage } from "./consent.js";
 import { enhance, bindHeader } from "./motion.js";
 import { refreshDock } from "./chatdock.js";
 import { checkTimeZone, submitTimeZoneAsk } from "./tz.js";
+import * as mt from "./meetings.js";
 import * as pub from "./pages/public.js";
 import * as legal from "./pages/legal.js";
 import * as uni from "./pages/universities.js";
@@ -218,7 +219,17 @@ const actions = {
   "close-need": (el) => ws.decisionDialog("Stop applications?", "The need stops taking applications. Anyone still waiting for an answer is told it has closed. People already working on it are not affected.", "close-need", el.dataset.id, "", "Stop applications"),
   "need-submit": (el) => ws.submitForReview(el.dataset.id),
   "need-revise": (el) => ws.reviseDialog(el.dataset.id),
-  "first-call": (el) => ws.firstCallDialog(el.dataset.id),
+  "first-call": (el) => ws.firstCallDialog(el.dataset.id, el.dataset.held || ""),
+  // Calls planned in the conversation (14 Dec 2026).
+  "plan-call": (el) => mt.openPlanForm(el.dataset.id, el.dataset.replaces || ""),
+  "plan-call-open": (el) => { mt.askToPlan(el.dataset.replaces || ""); if (location.hash === `#conversation/${el.dataset.id}`) mt.openPlanForm(el.dataset.id, el.dataset.replaces || ""); else go(`#conversation/${el.dataset.id}`); },
+  "plan-call-for": (el) => { mt.askToPlan(el.dataset.replaces || ""); go(`#conversation-for/${el.dataset.need}/${el.dataset.user}`); },
+  "meeting-confirm": (el) => mt.respond(el.dataset.id, "confirm"),
+  "meeting-decline": (el) => mt.respond(el.dataset.id, "decline"),
+  "meeting-cancel": (el) => mt.cancelDialog(el.dataset.id, el.dataset.proposal === "1"),
+  "meeting-link": (el) => mt.linkDialog(el.dataset.id),
+  "meeting-ics": (el) => mt.downloadIcs(el.dataset.id, el.dataset.conversation),
+  "first-call-not-held": (el) => ws.decisionDialog("Mark the first call as not held?", "Use this if the call didn’t take place. The first-call step opens again, and you can plan another time.", "first-call-not-held", el.dataset.id, "", "It didn’t happen"),
   "endorse-correction": (el) => ws.correctionDialog(el.dataset.id),
   "endorse-edit": (el) => ws.editEndorsementDialog(el.dataset.id),
   "insert-starter": (el) => { const ta = el.closest("form")?.querySelector("textarea[name=endorsement]"); if (!ta) return; const add = (el.textContent.trim() || el.dataset.text).replace(/…$/, " "); const pos = ta.selectionStart ?? ta.value.length; const pre = ta.value.slice(0, pos); const max = Number(ta.getAttribute("maxlength")) || 1200; ta.value = (pre + (pre && !/\s$/.test(pre) ? " " : "") + add + ta.value.slice(pos)).slice(0, max); ta.focus(); ta.dispatchEvent(new Event("input")); },
@@ -301,7 +312,7 @@ const forms = {
   signup: (f) => acc.submitAccount("signup", f), signin: (f) => acc.submitAccount("signin", f), reset: (f) => acc.submitAccount("reset", f),
   "new-password": (f) => acc.submitAccount("new-password", f), "change-password": (f) => acc.submitAccount("change-password", f), "email-settings": (f) => acc.submitAccount("email-settings", f),
   "org-create": (f) => acc.submitAccount("org-create", f), "resend-confirm": (f) => acc.submitAccount("resend-confirm", f), "org-edit": (f) => acc.submitAccount("org-edit", f), "org-resign": (f) => acc.submitAccount("org-resign", f), "pro-resign": (f) => acc.submitAccount("pro-resign", f), "mfa-verify": (f) => acc.submitAccount("mfa-verify", f), "mfa-enroll-verify": (f) => acc.submitAccount("mfa-enroll-verify", f), profile: (f) => acc.submitAccount("profile", f),
-  "time-zone-ask": (f) => submitTimeZoneAsk(f), "time-zone": (f) => acc.submitAccount("time-zone", f),
+  "time-zone-ask": (f) => submitTimeZoneAsk(f), "plan-call": (f) => mt.submitPlan(f), "meeting-cancel": (f) => mt.submitCancel(f), "meeting-link": (f) => mt.submitLink(f), "time-zone": (f) => acc.submitAccount("time-zone", f),
   "confirm-delete": (f) => acc.confirmDelete(f), team: (f) => ws.submitTeam(f), "team-invite": (f) => acc.submitTeamInvite(f), "uni-interest": (f) => uni.submitInterest(f), "public-report": (f) => legal.submitPublicReport(f),
   apply: (f) => pub.submitApply(f), invite: (f) => ws.submitInvite(f), introduce: (f) => ws.submitIntroduce(f), report: (f) => ws.submitReport(f), need: (f) => ws.submitNeed(f), "need-revise": (f) => ws.submitRevise(f), "first-call": (f) => ws.submitFirstCall(f), complete: (f) => ws.submitComplete(f), "endorse-correction": (f) => ws.submitCorrection(f), "endorse-edit": (f) => ws.submitEditEndorsement(f),
   sign: (f) => eng.submitEngagement("sign", f), "log-hours": (f) => eng.submitEngagement("log-hours", f), message: (f) => eng.submitEngagement("message", f),
@@ -317,6 +328,7 @@ const confirmRpc = {
   "hours-changes": ["review_hours", (id, fd) => ({ p_id: id, p_approve: false, p_note: String(fd.get("note") || "") }), "Changes requested."],
   "hours-amend": ["amend_hours", (id, fd) => ({ p_id: id, p_date: String(fd.get("work_date") || ""), p_hours: Number(fd.get("hours")), p_description: String(fd.get("description") || ""), p_evidence: String(fd.get("evidence") || "").trim() }), "Corrected and sent for review."],
   "mark-delivered": ["mark_delivered", (id) => ({ p_id: id }), "Thank you. The organisation has been asked to finish and endorse."],
+  "first-call-not-held": ["first_call_not_held", (id) => ({ p_engagement: id }), "Noted. Plan another time in the conversation when you’re ready."],
   "end-engagement": ["end_engagement", (id, fd) => ({ p_id: id, p_reason: String(fd.get("reason") || "") }), "Contribution ended."],
   "close-conversation": ["close_conversation", (id) => ({ p_id: id }), "Conversation ended."],
   "admin-suspend": ["admin_suspend_user", (id, fd) => ({ p_user: id, p_reason: String(fd.get("reason") || ""), p_remove: false }), "Suspended."],

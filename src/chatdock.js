@@ -9,6 +9,7 @@ import { db, state, result, e, errorMessage } from "./core.js";
 import { icon, avatar } from "./ui.js";
 import { date, safeURL } from "./utils.js";
 import { t } from "./i18n.js";
+import { loadCalls, nextBar, onCallsChanged } from "./meetings.js";
 
 let list = [], timer = null, busy = false, wins = [], restored = false;
 const wide = () => window.matchMedia("(min-width: 701px)").matches;
@@ -120,8 +121,9 @@ function openWin(id, min = false, focus = true) {
     <a class="cw-icon" href="#conversation/${e(id)}" title="${e(t("Open the full conversation"))}"><span class="visually-hidden">Open the full conversation</span>${icon("expand", 17)}</a>
     <button type="button" class="cw-icon cw-min" title="${e(t("Minimise"))}"><span class="visually-hidden">Minimise</span>${icon("minus", 18)}</button>
     <button type="button" class="cw-icon cw-x" title="${e(t("Close"))}"><span class="visually-hidden">Close</span>${icon("x", 18)}</button></header>
+    <div class="cw-next-slot"></div>
     <div class="cw-body"><div class="cw-log chat-log" role="log" aria-label="Messages"><p class="cw-loading small muted">Loading…</p></div>
-    <form class="cw-compose" hidden><label class="visually-hidden" for="cw-${e(id)}">Message</label><textarea id="cw-${e(id)}" name="body" rows="1" maxlength="4000" required placeholder="Write a message…"></textarea><button class="cw-send" type="submit" title="${e(t("Send"))}"><span class="visually-hidden">Send message</span>${icon("send", 18)}</button></form>
+    <form class="cw-compose" hidden><label class="visually-hidden" for="cw-${e(id)}">Message</label><textarea id="cw-${e(id)}" name="body" rows="1" maxlength="4000" required placeholder="Write a message…"></textarea><button class="cw-plan" type="button" data-action="plan-call-open" data-id="${e(id)}" title="${e(t("Plan a call"))}" hidden><span class="visually-hidden">Plan a call</span>${icon("calendar", 18)}</button><button class="cw-send" type="submit" title="${e(t("Send"))}"><span class="visually-hidden">Send message</span>${icon("send", 18)}</button></form>
     <p class="cw-note small muted" hidden></p><p class="cw-err small" role="alert"></p></div>`;
   box.prepend(node);
   w = { id, node, min: false, last: "", count: -1 };
@@ -154,7 +156,7 @@ function closeWin(id) {
 
 async function load(w) {
   const { chatHtml } = await engagement();
-  const c = await result(db.from("conversations").select("id,status,closed_reason,user_id, need:needs(id,title,organisation:organisations(name)), person:profiles(user_id,name)").eq("id", w.id).maybeSingle()).catch(() => null);
+  const c = await result(db.from("conversations").select("id,status,closed_reason,user_id,need_id, need:needs(id,title,organisation:organisations(name)), person:profiles(user_id,name)").eq("id", w.id).maybeSingle()).catch(() => null);
   const log = w.node.querySelector(".cw-log");
   if (!c) { log.innerHTML = `<p class="cw-loading small muted">This conversation isn’t available.</p>`; return; }
   const isTalent = c.user_id === state.user?.id;
@@ -163,7 +165,17 @@ async function load(w) {
   const need = w.node.querySelector(".cw-need"); if (!need.textContent) need.textContent = c.need?.title || "";
   const msgs = await result(db.from("messages").select("*").eq("conversation_id", w.id).order("created_at"));
   const atBottom = w.count < 0 || log.scrollHeight - log.scrollTop - log.clientHeight < 80;
-  if (msgs.length !== w.count) log.innerHTML = chatHtml(msgs, c, orgName, personName);
+  // Calls (14 Dec 2026): time zones and whether calls can be planned are read once per window, the calls each time.
+  if (msgs.length !== w.count) {
+    if (c.user_id) {
+      if (!w.calls) w.calls = await loadCalls(c).catch(() => null);
+      else w.calls.list = await result(db.from("meetings").select("*").eq("conversation_id", w.id).order("starts_at")).catch(() => w.calls.list);
+    }
+    if (w.calls) w.calls.live = w.calls.live && c.status === "open";
+    log.innerHTML = chatHtml(msgs, c, orgName, personName, w.calls, { compact: true });
+    w.node.querySelector(".cw-next-slot").innerHTML = w.calls ? nextBar(w.calls, { compact: true }) : "";
+    w.node.querySelector(".cw-plan").hidden = !w.calls?.live;
+  }
   w.count = msgs.length; w.last = msgs[msgs.length - 1]?.created_at || "";
   const open = c.status === "open";
   w.node.querySelector(".cw-compose").hidden = !open;
@@ -185,6 +197,9 @@ async function send(w) {
     refresh();
   } catch (x) { err.textContent = t(errorMessage(x)); } finally { btn.disabled = false; ta.focus(); }
 }
+
+// A call answered or changed anywhere: open windows show it at once.
+onCallsChanged(async () => { for (const w of wins) { w.count = -1; try { await load(w); } catch {} } });
 
 // New messages in open windows: a light check every 15 seconds, the full download only when something arrived.
 let poll = null;

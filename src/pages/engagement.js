@@ -6,6 +6,8 @@ import { notFound } from "./public.js";
 import { CONTRIBUTION_VERSION, contributionSections, contributionText, contributionHtml, contributionView, loadAgreementCopy } from "../agreement.js";
 import { needsResign, loadPersonState, idVideoText } from "./account.js";
 import { markRead } from "../chatdock.js";
+import { CALL_HOSTS, loadCalls, callCard, callLine, nextBar, takePlanRequest, openPlanForm, onCallsChanged, dayShort, hhmm, joinLink } from "../meetings.js";
+import { deviceZone, wallClock } from "../tzmath.js";
 
 export async function agreement(id) {
   if (!state.user) return { redirect: `#signin?next=${encodeURIComponent("#agreement/" + id)}` };
@@ -78,7 +80,7 @@ export async function agreement(id) {
     </article>
     <aside class="stack sticky" style="--gap:18px">
       <div class="side-card"><span class="serif" style="font-size:1.6rem">Signatures</span>${sig("Organisation", x.org_signed_name, x.org_signed_at, orgSig)}${sig("Professional", x.talent_signed_name, x.talent_signed_at, proSig)}${signForm}${mySigned && x.status === "awaiting_signatures" ? `<p class="small muted">You have signed. We will notify you when the other party signs.</p>` : ""}</div>
-      ${x.status !== "awaiting_signatures" ? `<div class="side-card no-print"><span class="serif" style="font-size:1.4rem">Progress</span><p><strong>${approved}</strong> of ${e(s.hours)} estimated hours approved</p><p class="small">${x.first_call_at ? `First call: ${x.first_call_written ? "agreed in writing" : "held"} ${date(x.first_call_at)}` : "First call: not recorded yet"}</p>${x.status === "active" && !x.first_call_at ? `<button class="btn sm" type="button" data-action="first-call" data-id="${e(id)}">Record what we agreed</button>` : ""}${x.status === "completed" ? `<p class="small">Completed ${date(x.completed_at)}.</p>` : ""}${isTalent && x.status === "active" ? `<p class="small muted silent-org">Organisation not replying for 2 weeks? Write to hello@handova.org and we can close it, keeping the hours they approved.</p>` : ""}</div>` : ""}
+      ${x.status !== "awaiting_signatures" ? `<div class="side-card no-print"><span class="serif" style="font-size:1.4rem">Progress</span><p><strong>${approved}</strong> of ${e(s.hours)} estimated hours approved</p>${await firstCallPart(x, id)}${x.status === "completed" ? `<p class="small">Completed ${date(x.completed_at)}.</p>` : ""}${isTalent && x.status === "active" ? `<p class="small muted silent-org">Organisation not replying for 2 weeks? Write to hello@handova.org and we can close it, keeping the hours they approved.</p>` : ""}</div>` : ""}
       <div class="row no-print">${x.user_id ? btn(`${icon("chat", 18)} Messages`, `#conversation-for/${x.need_id}/${x.user_id}`, "secondary sm") : ""}${isOrg && x.status === "active" && !pendingHours ? `<button class="btn sm" type="button" data-action="complete" data-id="${e(id)}">Mark complete and endorse</button>` : ""}</div>
       ${isOrg && x.status === "active" && pendingHours ? `<p class="small muted no-print">Review the waiting time entries first, then you can finish and endorse.</p>` : ""}
       ${["awaiting_signatures", "active"].includes(x.status) && !(isOrg && allApproved) ? `<button class="link-btn no-print" type="button" data-action="end-engagement" data-id="${e(id)}" style="color:var(--clay-ink)">End this contribution</button>` : ""}
@@ -89,13 +91,32 @@ export async function agreement(id) {
   return { title: `Agreement · ${s.need_title}`, html };
 }
 
+// The first-call step on the agreement (14 Dec 2026): booked, proposed or held from a call planned on Handova, or
+// recorded by hand as before. A held call can be undone within 14 days ("It didn't happen").
+async function firstCallPart(x, id) {
+  const calls = x.status === "active" ? await result(db.from("meetings").select("*").eq("engagement_id", id).order("starts_at")).catch(() => []) : [];
+  const tz = state.timeZone || deviceZone() || "UTC", now = Date.now();
+  const when = (m) => `${dayShort(m.starts_at, tz)}, ${hhmm(m.starts_at, tz)}`;
+  if (x.first_call_at) {
+    const held = x.first_call_meeting_id ? calls.find((m) => m.id === x.first_call_meeting_id) : null;
+    const recent = held && held.status === "held" && Date.parse(held.starts_at) > now - 14 * 864e5;
+    return `<p class="small">${x.first_call_meeting_id ? tf("First call: held {date}, planned on Handova", { date: date(x.first_call_at) }) : `${t("First call:")} ${t(x.first_call_written ? "agreed in writing" : "held")} ${date(x.first_call_at)}`}</p>${x.status === "active" && x.first_call_meeting_id ? `<div class="row" style="--gap:8px 14px"><button class="btn secondary sm" type="button" data-action="first-call" data-id="${e(id)}" data-held="${e(wallClock(x.first_call_at, tz).day)}">Write what we agreed</button>${recent ? `<button class="link-btn" type="button" data-action="first-call-not-held" data-id="${e(id)}">It didn’t happen</button>` : ""}</div>` : ""}`;
+  }
+  if (x.status !== "active") return `<p class="small">First call: not recorded yet</p>`;
+  const booked = calls.find((m) => m.status === "confirmed" && Date.parse(m.starts_at) + m.duration_min * 6e4 > now);
+  const proposed = calls.find((m) => m.status === "proposed" && Date.parse(m.starts_at) > now);
+  const chat = x.user_id ? `#conversation-for/${e(x.need_id)}/${e(x.user_id)}` : "";
+  if (booked) return `<p class="small"><strong>${tf("First call booked: {when}", { when: e(when(booked)) })}</strong> <span class="muted">${t("your time")}</span></p><p class="small muted">It counts as held once it ends.</p><div class="row" style="--gap:8px">${joinLink(booked)}${chat ? btn("Open the conversation", chat, "secondary sm") : ""}</div>`;
+  if (proposed) return `<p class="small">${tf("Call proposed for {when} (your time), waiting for an answer.", { when: e(when(proposed)) })}</p>${chat ? btn("Open the conversation", chat, "secondary sm") : ""}`;
+  return `<p class="small">First call: not planned yet</p><div class="row" style="--gap:8px">${x.user_id ? `<button class="btn sm" type="button" data-action="plan-call-for" data-need="${e(x.need_id)}" data-user="${e(x.user_id)}">${icon("calendar", 16)}<span>Plan a call</span></button>` : ""}<button class="btn secondary sm" type="button" data-action="first-call" data-id="${e(id)}">Record what we agreed</button></div>`;
+}
+
 export async function conversationFor(needId, userId) {
   const c = await result(db.from("conversations").select("id").eq("need_id", needId).eq("user_id", userId).maybeSingle()).catch(() => null);
   return c ? { redirect: `#conversation/${c.id}` } : notFound("Conversation not found", "Conversations open when someone applies or is invited.");
 }
 
-// Only links from well-known call services become clickable; everything else stays plain text.
-const CALL_HOSTS = ["meet.google.com", "zoom.us", "teams.microsoft.com", "teams.live.com", "meet.jit.si", "whereby.com"];
+// Only links from well-known call services (CALL_HOSTS in meetings.js) become clickable; everything else stays plain text.
 function linkCalls(escaped) {
   return escaped.replace(/https:\/\/[^\s<]+/g, (url) => {
     try { const h = new URL(url.replace(/&amp;/g, "&")).hostname; if (CALL_HOSTS.some((c) => h === c || h.endsWith("." + c))) return `<a href="${url}" target="_blank" rel="noopener noreferrer">${url} <span class="visually-hidden">${t("(opens in a new tab)")}</span></a>`; } catch {}
@@ -111,13 +132,20 @@ function dayLabel(d) {
   return x.toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short", ...(x.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
 }
 const timeOf = (d) => new Date(d).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
-export function chatHtml(msgs, c, orgName, personName) {
+// calls: the conversation's planned calls (meetings.js loadCalls). A proposal shows as a card where it was made, with
+// its current state; later changes show as one Handova line each. compact: the smaller card for chat windows.
+export function chatHtml(msgs, c, orgName, personName, calls = null, { compact = false } = {}) {
   if (!msgs.length) return `<div class="chat-empty">${icon("chat", 28, "#0f6f63")}<strong>Start the conversation</strong><span class="small muted">Say hello, and suggest a time for a short first call.</span></div>`;
   let last = "", prevSender = "";
   return msgs.map((m) => {
     const day = dayKey(m.created_at), sep = day !== last ? `<div class="chat-day"><span>${e(dayLabel(m.created_at))}</span></div>` : "";
     if (day !== last) prevSender = "";
     last = day;
+    if (m.kind === "system" && m.meeting_id) {
+      prevSender = "";
+      const call = calls?.list.find((x) => x.id === m.meeting_id);
+      return sep + (call && m.meeting_event === "proposed" ? `<div class="chat-call">${callCard(call, calls, { compact })}</div>` : callLine(m, timeOf(m.created_at)));
+    }
     if (m.kind === "system") { prevSender = ""; return `${sep}<div class="chat-system"><span class="small"><strong>Handova</strong> · ${e(timeOf(m.created_at))}</span><p style="white-space:pre-line">${String(m.body || "").split("\n").map((l) => `<span>${linkCalls(e(l))}</span>`).join("\n")}</p></div>`; }
     const mine = m.sender_id === state.user.id;
     const name = m.kind === "former" ? t("Former member") : m.sender_id === c?.user_id ? personName : orgName;
@@ -133,17 +161,21 @@ export async function conversation(id) {
   const msgs = await result(db.from("messages").select("*").eq("conversation_id", id).order("created_at"));
   const eng = await result(db.from("engagements").select("id,status,first_call_at").eq("need_id", c.need_id).eq("user_id", c.user_id).in("status", ["awaiting_signatures", "active"]).maybeSingle()).catch(() => null);
   const live = !!eng;
+  // Calls (14 Dec 2026): planned here once both have signed.
+  const callsOn = eng?.status === "active" && c.status === "open";
+  const calls = c.user_id && (callsOn || msgs.some((m) => m.meeting_id)) ? await loadCalls(c, { live: callsOn }).catch(() => null) : null;
   const isTalent = c.user_id === state.user.id;
   const other = isTalent ? c.need?.organisation?.name || "Organisation" : c.person?.name || (c.user_id ? "Professional" : t("Former member"));
   const html = `<div class="wrap" style="max-width:860px;padding-block:var(--page-top) var(--section-gap)"><div class="stack" style="--gap:20px">
     ${isTalent ? back("Back to workspace", "#workspace") : back("Back to the need", `#org/needs/${e(c.need_id)}`)}
     <div class="row between"><div>${eyebrow("Conversation")}<h1 style="font-size:clamp(1.9rem,3.4vw,2.8rem)">${e(other)}</h1><p class="muted">About: <a href="#need/${e(c.need_id)}">${e(c.need?.title)}</a></p></div>${status(c.status)}</div>
     <details class="chat-privacy"><summary>${icon("lock", 18, "#0f6f63")}<span>Who can read this, and what not to share</span></summary><p class="small"><span>Who can read this: you, the people who manage ${e(c.need?.organisation?.name || "the organisation")}’s Handova account, and Handova’s safeguarding lead only if someone here reports a concern.</span> <span>${live && eng.status === "active" ? "Keep it about the work. Video-call links are fine to share here." : "Keep it about the work. Until you have both signed, keep phone numbers, personal emails and other apps out of Messages; a short video call through a link posted here is fine."} Never share passwords, card details or access codes, or personal information about the people the organisation supports.</span></p></details>
-    ${eng?.status === "active" && !eng.first_call_at ? `<details class="card fold-card"><summary><h2 class="card-title">Tips for your first call</h2></summary><div class="stack" style="--gap:8px;margin-top:10px"><p>Use Google Meet, Zoom, Microsoft Teams, Jitsi or Whereby and post the link here; links from these services open directly. You don’t need to swap phone numbers to have a call. Audio only is fine if data is limited.</p><p>Talk anywhere, but write any decision or change to the output, hours or deadline here in Messages, so you both have it in writing.</p><p>Don’t record the call or use AI note-takers unless everyone agrees at the start. Introduce everyone who joins. Don’t show or discuss names, photos or files about the people the organisation supports, and close other windows before sharing your screen.</p><p>You can leave a call at any time if you feel uncomfortable. If something worrying happens on a call, by phone or on another app, you can still report it on Handova. If someone is in immediate danger, contact local emergency services first.</p><div class="row" style="--gap:8px">${btn("Record what we agreed", `#agreement/${e(eng.id)}`, "sm")}</div></div></details>` : ""}
+    ${eng?.status === "active" && !eng.first_call_at ? `<details class="card fold-card"><summary><h2 class="card-title">Tips for your first call</h2></summary><div class="stack" style="--gap:8px;margin-top:10px"><p>Tap Plan a call to propose a day and time: you each see it in your own time zone, and you both get a reminder. Add a Google Meet, Zoom, Microsoft Teams, Jitsi or Whereby link to it. You don’t need to swap phone numbers to have a call. Audio only is fine if data is limited.</p><p>Talk anywhere, but write any decision or change to the output, hours or deadline here in Messages, so you both have it in writing.</p><p>Don’t record the call or use AI note-takers unless everyone agrees at the start. Introduce everyone who joins. Don’t show or discuss names, photos or files about the people the organisation supports, and close other windows before sharing your screen.</p><p>You can leave a call at any time if you feel uncomfortable. If something worrying happens on a call, by phone or on another app, you can still report it on Handova. If someone is in immediate danger, contact local emergency services first.</p><div class="row" style="--gap:8px">${btn("Record what we agreed", `#agreement/${e(eng.id)}`, "sm")}</div></div></details>` : ""}
     <section class="chat card">
       <div class="chat-head">${avatar(other, 40)}<div class="stack" style="--gap:2px;min-width:0"><strong data-no-i18n>${e(other)}</strong><span class="small muted">${isTalent ? "" : `<span data-no-i18n>${e(c.need?.organisation?.name || "")}</span> · `}<span>${live ? (eng.status === "active" ? "Contribution in progress" : "Waiting for signatures") : c.status === "open" ? "Application" : "Closed"}</span></span></div></div>
-      <div class="chat-log" id="messages" role="log" aria-label="Messages" aria-live="off" data-count="${msgs.length}" data-last="${e(msgs[msgs.length - 1]?.created_at || "")}">${chatHtml(msgs, c, c.need?.organisation?.name || "Organisation", c.person?.name || (c.user_id ? "Professional" : t("Former member")))}</div><p class="visually-hidden" id="chat-announce" aria-live="polite"></p>
-      ${c.status === "open" ? `<form class="chat-compose" data-form="message" data-id="${e(id)}"><label class="visually-hidden" for="f-body">Message</label><textarea id="f-body" name="body" rows="1" maxlength="4000" required placeholder="Write a message…"></textarea><button class="btn chat-send" type="submit" aria-label="Send message">${icon("send", 18)}<span>Send</span></button><p class="form-error small" role="alert"></p></form><p class="small muted chat-hint">Press Ctrl + Enter to send. Messages stay here for both of you.${(c.need?.languages || []).length ? ` ${e(tf("Working languages: {langs}.", { langs: c.need.languages.map(t).join(", ") }))}` : ""}</p>` : `<p class="chat-closed muted">${c.closed_reason ? `<span>This conversation is closed.</span> <span>${e(c.closed_reason)}.</span>` : "This conversation is closed."}</p>`}
+      <div id="call-next">${calls ? nextBar(calls) : ""}</div>
+      <div class="chat-log" id="messages" role="log" aria-label="Messages" aria-live="off" data-count="${msgs.length}" data-last="${e(msgs[msgs.length - 1]?.created_at || "")}">${chatHtml(msgs, c, c.need?.organisation?.name || "Organisation", c.person?.name || (c.user_id ? "Professional" : t("Former member")), calls)}</div><p class="visually-hidden" id="chat-announce" aria-live="polite"></p>
+      ${c.status === "open" ? `<form class="chat-compose" data-form="message" data-id="${e(id)}"><label class="visually-hidden" for="f-body">Message</label><textarea id="f-body" name="body" rows="1" maxlength="4000" required placeholder="Write a message…"></textarea>${callsOn ? `<button class="btn secondary chat-plan" type="button" data-action="plan-call" data-id="${e(id)}">${icon("calendar", 18)}<span>Plan a call</span></button>` : ""}<button class="btn chat-send" type="submit" aria-label="Send message">${icon("send", 18)}<span>Send</span></button><p class="form-error small" role="alert"></p></form><p class="small muted chat-hint">Press Ctrl + Enter to send. Messages stay here for both of you.${(c.need?.languages || []).length ? ` ${e(tf("Working languages: {langs}.", { langs: c.need.languages.map(t).join(", ") }))}` : ""}</p>` : `<p class="chat-closed muted">${c.closed_reason ? `<span>This conversation is closed.</span> <span>${e(c.closed_reason)}.</span>` : "This conversation is closed."}</p>`}
     </section>
     ${c.status === "open" ? (live ? `<p class="small muted">Messages stay open while the contribution is live. To stop the work, use End this contribution on the agreement. If you feel unsafe, Report a concern.</p>` : `<div class="row"><button class="btn secondary sm" type="button" data-action="close-conversation" data-id="${e(id)}">End conversation</button></div>`) : ""}
     <button class="link-btn" type="button" data-action="report" data-type="conversation" data-id="${e(id)}" style="color:var(--muted);display:inline-flex;gap:8px;align-items:center">${icon("flag", 18)}Report this conversation</button>
@@ -152,6 +184,11 @@ export async function conversation(id) {
     const log = document.getElementById("messages"), ta = document.getElementById("f-body");
     if (log) log.scrollTop = log.scrollHeight;
     markRead(id); // the messages button and the bell stop counting this conversation
+    pageCalls = calls;
+    onCallsChanged(() => (location.hash === `#conversation/${id}` ? refreshChat(id, true) : null));
+    // "Plan a call" from the workspace, the agreement or a chat window opens the form here.
+    const ask = takePlanRequest();
+    if (ask && callsOn) openPlanForm(id, ask.replaces || "");
     if (ta) {
       const grow = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 200) + "px"; };
       ta.addEventListener("input", grow);
@@ -168,28 +205,33 @@ export async function conversation(id) {
   };
   return { title: `Conversation · ${other}`, html, after };
 }
-async function refreshChat(id) {
+let pageCalls = null;
+async function refreshChat(id, force = false) {
   const log = document.getElementById("messages");
   if (!log) return;
   // Ask only whether anything new arrived; download the conversation again only when it did.
-  if (log.dataset.last) {
+  if (log.dataset.last && !force) {
     const fresh = await result(db.from("messages").select("id").eq("conversation_id", id).gt("created_at", log.dataset.last)).catch(() => null);
     if (fresh && !fresh.length) return;
   }
   const msgs = await result(db.from("messages").select("*").eq("conversation_id", id).order("created_at"));
   if (msgs.length) log.dataset.last = msgs[msgs.length - 1].created_at;
   markRead(id);
-  if (String(msgs.length) === log.dataset.count) return;
-  const c = await result(db.from("conversations").select("user_id, need:needs(organisation:organisations(name)), person:profiles(user_id,name)").eq("id", id).maybeSingle());
+  if (String(msgs.length) === log.dataset.count && !force) return;
+  const c = await result(db.from("conversations").select("id,user_id,need_id, need:needs(organisation:organisations(name)), person:profiles(user_id,name)").eq("id", id).maybeSingle());
+  if (pageCalls && pageCalls.id === id) {
+    pageCalls.list = await result(db.from("meetings").select("*").eq("conversation_id", id).order("starts_at")).catch(() => pageCalls.list);
+    const bar = document.getElementById("call-next"); if (bar) bar.innerHTML = nextBar(pageCalls);
+  } else if (msgs.some((m) => m.meeting_id)) pageCalls = await loadCalls(c).catch(() => null);
   const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
   const orgName = c?.need?.organisation?.name || "Organisation", personName = c?.person?.name || (c?.user_id ? "Professional" : t("Former member"));
   const before = Number(log.dataset.count) || 0;
-  log.innerHTML = chatHtml(msgs, c, orgName, personName);
+  log.innerHTML = chatHtml(msgs, c, orgName, personName, pageCalls);
   log.dataset.count = String(msgs.length);
   // Screen readers hear only the new messages from the other side, not the whole conversation again.
   const fresh = msgs.slice(before).filter((m) => m.sender_id !== state.user?.id);
   const say = document.getElementById("chat-announce");
-  if (say && fresh.length) say.textContent = fresh.map((m) => `${m.kind === "system" ? "Handova" : m.kind === "former" ? "Former member" : m.sender_id === c?.user_id ? personName : orgName}: ${String(m.body || "").slice(0, 300)}`).join(" · ");
+  if (say && fresh.length) say.textContent = fresh.map((m) => `${m.kind === "system" ? "Handova" : m.kind === "former" ? "Former member" : m.sender_id === c?.user_id ? personName : orgName}: ${(m.meeting_id ? t(String(m.body || "")) : String(m.body || "")).slice(0, 300)}`).join(" · ");
   if (atBottom) log.scrollTop = log.scrollHeight;
 }
 

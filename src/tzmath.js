@@ -29,3 +29,23 @@ export const zoneLabel = (tz) => `${cityName(tz)} (${utcLabel(offsetMinutes(tz))
 // The label for a profile or need saved with this city, e.g. "UTC+8".
 export const labelFor = (tz) => utcLabel(offsetMinutes(tz));
 
+
+// The moment a wall-clock time happens in a time zone: "2027-03-28", "10:00" in Europe/Madrid → a Date.
+// Times skipped by a summer-time change move forward by the gap, as calendars do.
+export function zonedToUtc(day, time, tz) {
+  const [y, mo, d] = String(day).split("-").map(Number), [h, mi] = String(time).split(":").map(Number);
+  if (![y, mo, d, h, mi].every(Number.isFinite)) return null;
+  const guess = Date.UTC(y, mo - 1, d, h, mi);
+  const o1 = offsetMinutes(tz, new Date(guess));
+  if (o1 == null) return null;
+  let at = guess - o1 * 6e4;
+  const o2 = offsetMinutes(tz, new Date(at));
+  if (o2 !== o1) at = guess - o2 * 6e4;
+  return new Date(at);
+}
+// "2026-12-17" and "16:00" for a moment in a time zone (the values of date and time inputs).
+export function wallClock(at, tz) {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(at));
+  const g = (k) => parts.find((p) => p.type === k)?.value || "";
+  return { day: `${g("year")}-${g("month")}-${g("day")}`, time: `${g("hour") === "24" ? "00" : g("hour")}:${g("minute")}` };
+}
