@@ -311,4 +311,11 @@ test("after both sign, the organisation proposes a call and the professional con
   await page.goto(`/#conversation/${CONV}`);
   await expect(page.locator(".call-card.confirmed")).toContainText("Join Google Meet");
   await expect(page.locator(".call-next")).toContainText("Next call");
+  // The Calendar page: the call on its day, and the list filtered to that day.
+  await page.goto("/#workspace/calendar");
+  await expect(page.locator(".cal-row.ok")).toContainText("15:00–15:45");
+  await page.locator("button.cal-day.has").first().click();
+  await expect(page.locator(".cal-list-head h2")).toContainText("Calls on");
+  await page.locator("[data-cal=setup]").click();
+  await expect(page.locator("#cal-feed")).toHaveValue(/calendar-feed\?t=[0-9a-f]{64}$/);
 });

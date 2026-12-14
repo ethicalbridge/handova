@@ -52,6 +52,12 @@ export async function workspace(sub, params = new URLSearchParams()) {
     const title = needsResign() ? "Sign the new agreement" : "Your Handova agreement";
     return wsShell(title, `<div class="stack" style="--gap:20px">${back(/^#agreement\//.test(next) ? "Back to the contribution agreement" : "Back to workspace", /^#agreement\/[\w-]+$/.test(next) ? e(next) : "#workspace")}${eyebrow("Handova professional agreement")}<h1 style="font-size:clamp(2rem,3.6vw,3rem)">${title}</h1>${needsResign() ? proResignForm(next) : `<p class="muted">You have signed the current Handova professional agreement. <a href="#agreements/professional">Read it</a>.</p>${/^#agreement\/[\w-]+$/.test(next) ? btn("Back to the contribution agreement", e(next), "sm") : ""}`}</div>`, "#workspace");
   }
+  // Calendar (14 Dec 2026): every call, on a month grid, and the calendar subscription link.
+  if (sub === "calendar") {
+    const { calendarPage } = await import("./calendar.js");
+    const c = await calendarPage();
+    return { ...wsShell("Calendar", c.html, "#workspace/calendar"), after: c.after };
+  }
   if (sub === "profile") {
     return wsShell("Edit profile", `<div class="stack" style="--gap:20px">${back("Back to workspace", "#workspace")}${eyebrow("Your profile")}<h1 style="font-size:clamp(2rem,3.6vw,3rem)">Edit your profile</h1>${suspendedBanner()}${reviewBanner(p)}${profileForm({ ...p, career_stage: priv?.career_stage || "", student: studentOf(priv, p), partnerUnis: await result(db.rpc("partner_universities")).catch(() => []) || [] })}</div>`, "#workspace/profile");
   }
@@ -254,7 +260,7 @@ function reviewBanner(p) {
 }
 
 function wsShell(title, main, active, badge = 0) {
-  const items = [["home", "Overview", "#workspace", badge || ""], ["user", `<span class="nav-long">Edit profile</span><span class="nav-short">Profile</span>`, "#workspace/profile"], ["shield", `<span class="nav-long">My impact CV</span><span class="nav-short">Impact CV</span>`, `#profile/${state.user.id}`]];
+  const items = [["home", "Overview", "#workspace", badge || ""], ["user", `<span class="nav-long">Edit profile</span><span class="nav-short">Profile</span>`, "#workspace/profile"], ["shield", `<span class="nav-long">My impact CV</span><span class="nav-short">Impact CV</span>`, `#profile/${state.user.id}`], ["calendar", "Calendar", "#workspace/calendar"]];
   if (state.memberships.length) items.push(["grid", `<span class="nav-long">Organisation workspace</span><span class="nav-short">Organisation</span>`, "#org"]);
   // Handova admins who also have a profile reach Admin from here too, not only from the account menu.
   if (state.isAdmin) items.push(["flag", "Admin", "#admin"]);
@@ -341,8 +347,8 @@ export async function org(sub, id) {
   const approved = o.status === "approved";
   const [data] = await Promise.all([sub === "details" || sub === "need" || sub === "endorse" ? null : loadOrg(o), loadPersonState().catch(() => {})]);
   const todoCount = data ? todoItems(o, data).length : 0;
-  const items = [["home", "To do", "#org", todoCount || ""], ["doc", "Needs", "#org/needs"], ["people", `<span class="nav-long">Find talent</span><span class="nav-short">Talent</span>`, "#talent?from=org"], ["settings", `<span class="nav-long">Organisation profile</span><span class="nav-short">Profile</span>`, "#org/details"]];
-  const active = sub === "details" ? "#org/details" : sub === "needs" || sub === "need" ? "#org/needs" : "#org";
+  const items = [["home", "To do", "#org", todoCount || ""], ["doc", "Needs", "#org/needs"], ["calendar", "Calendar", "#org/calendar"], ["people", `<span class="nav-long">Find talent</span><span class="nav-short">Talent</span>`, "#talent?from=org"], ["settings", `<span class="nav-long">Organisation profile</span><span class="nav-short">Profile</span>`, "#org/details"]];
+  const active = sub === "details" ? "#org/details" : sub === "calendar" ? "#org/calendar" : sub === "needs" || sub === "need" ? "#org/needs" : "#org";
   const head = (title, action = "") => `<div class="row between ws-head" style="align-items:flex-end"><div class="stack" style="--gap:18px"><div class="row" style="--gap:10px">${o.logo_url ? `<img class="ws-logo" src="${e(o.logo_url)}" width="40" height="40" alt="">` : ""}${eyebrow(e(o.name))}${ORG_STATUS[o.status] ? pill(...ORG_STATUS[o.status]) : ""}</div><h1 class="ws-title">${title}</h1></div>${action}</div>`;
   const switcher = state.memberships.length > 1 ? `<label class="field" style="max-width:360px">Organisation<select data-action="switch-org">${state.memberships.map((x) => `<option value="${x.organisation_id}" ${x.organisation_id === o.id ? "selected" : ""}>${e(x.organisation.name)}</option>`).join("")}</select></label>` : "";
   const shell = (main) => ({ title: `${o.name} · workspace`, html: `<div class="workspace org-ws">${sideNav(items, active)}<div class="ws-main">${main}</div></div>` });
@@ -363,6 +369,12 @@ export async function org(sub, id) {
   const banner = suspendedBanner() + orgBanner(o) + sugNote + resignNote + heldNote + paused;
   const postBtn = blocked ? "" : btn(`${icon("plus", 16)} Post a need`, "#org/need", "sm");
 
+  // Calendar (14 Dec 2026): this organisation's calls, and the member's calendar subscription link.
+  if (sub === "calendar") {
+    const { calendarPage } = await import("./calendar.js");
+    const c = await calendarPage({ organisationId: o.id });
+    return { ...shell(`${switcher}${c.html}`), after: c.after };
+  }
   if (sub === "details") return shell(`<div class="stack" style="--gap:20px">${head("Organisation profile")}<p class="lead">How professionals see your organisation, on your public page and on every need you post.${approved ? ` <a href="#organisations/${e(o.id)}" style="font-weight:700">View your public page</a>` : ""}</p>${banner}${orgForm(o)}${await teamCard(o, m)}</div>`);
   // Finish and endorse, as a full page (D3).
   if (sub === "endorse") return { ...shell(await endorsePage(o, id)), after: wireEndorseForm };

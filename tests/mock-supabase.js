@@ -938,6 +938,20 @@ const rpcs = {
     meetingLine(m, "not_held", "The first call didn't happen. Plan another time.", u);
     return null;
   },
+  // 20261214130804_calendar_page_and_feed: the Calendar page and its subscription link.
+  my_calls: () => {
+    const u = me(), t = Date.now();
+    return D.meetings.filter((m) => m.status !== "replaced" && Math.abs(Date.parse(m.starts_at) - t) < 365 * DAY).map((m) => {
+      const c = meetingConv(m), side = meetingSide(c); if (!side) return null;
+      const n = D.needs.find((x) => x.id === c.need_id), o = D.organisations.find((x) => x.id === n?.organisation_id), pro = side === "professional";
+      return { id: m.id, conversation_id: c.id, need_id: c.need_id, organisation_id: o?.id || null, need_title: n?.title || "", other_name: pro ? o?.name || "" : D.profiles.find((p) => p.user_id === c.user_id)?.name || "Professional",
+        my_side: side, proposed_side: m.proposed_side, starts_at: m.starts_at, duration_min: m.duration_min, status: m.status, link: m.link,
+        my_tz: pro ? zoneOf(u) : zoneOf(u) || o?.time_zone || null, other_tz: pro ? o?.time_zone || null : zoneOf(c.user_id) };
+    }).filter(Boolean).sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+  },
+  my_calendar_token: () => D.user_settings.find((r) => r.user_id === me())?.calendar_token || null,
+  get_or_create_calendar_token: () => { const u = me(); if (!u) fail("Please sign in."); let r = D.user_settings.find((x) => x.user_id === u); if (!r) { r = { user_id: u, email_notifications: true }; D.user_settings.push(r); } r.calendar_token ||= Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join(""); return r.calendar_token; },
+  reset_calendar_token: () => { const u = me(); if (!u) fail("Please sign in."); let r = D.user_settings.find((x) => x.user_id === u); if (!r) { r = { user_id: u, email_notifications: true }; D.user_settings.push(r); } r.calendar_token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join(""); return r.calendar_token; },
   my_upcoming_calls: () => {
     const u = me(), t = Date.now();
     return D.meetings.filter((m) => ["proposed", "confirmed"].includes(m.status) && endOf(m) > t && Date.parse(m.starts_at) < t + 30 * DAY).map((m) => {

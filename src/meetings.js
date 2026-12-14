@@ -18,15 +18,15 @@ export const callLinkOk = (url) => String(url).length <= 300 && !!callHost(url);
 export const serviceName = (url) => SERVICE[callHost(url)] || "";
 
 // ---------- times ----------
-const okZone = (tz) => !!tz && offsetMinutes(tz) != null;
+export const okZone = (tz) => !!tz && offsetMinutes(tz) != null;
 const zone = (tz) => (okZone(tz) ? tz : "UTC");
-const fmt = (at, tz, o) => new Intl.DateTimeFormat(locale(), { timeZone: zone(tz), ...o }).format(new Date(at));
+export const fmt = (at, tz, o) => new Intl.DateTimeFormat(locale(), { timeZone: zone(tz), ...o }).format(new Date(at));
 export const dayShort = (at, tz) => fmt(at, tz, { weekday: "short", day: "numeric", month: "short" });
 export const dayLong = (at, tz) => fmt(at, tz, { weekday: "long", day: "numeric", month: "long" });
 export const hhmm = (at, tz) => fmt(at, tz, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const endOf = (m) => new Date(Date.parse(m.starts_at) + m.duration_min * 6e4);
 const span = (m, tz) => `${hhmm(m.starts_at, tz)}–${hhmm(endOf(m), tz)}`;
-const place = (tz) => (okZone(tz) ? cityName(tz) : "UTC");
+export const place = (tz) => (okZone(tz) ? cityName(tz) : "UTC");
 const isFuture = (m) => endOf(m).getTime() > Date.now();
 const firstName = (s) => String(s || "").split(" ")[0];
 // The other side, as written in short: a person by first name, an organisation by its full name.
