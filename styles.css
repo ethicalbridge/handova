@@ -2371,7 +2371,9 @@ a.ao-mini:hover { border-color: var(--teal); background: var(--mint-2); color: v
 /* Professional workspace by whose turn it is (14 Dec 2026). */
 .jw-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: -6px; }
 .jw-chip { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 6px 14px; font-size: .84rem; font-weight: 700; border: 1px solid var(--line); background: var(--paper); color: var(--ink); text-decoration: none; }
-.jw-chip .n { font: 400 1.1rem/1 var(--serif); }
+.jw-chip .n { font: 800 .9rem/1 var(--sans); font-variant-numeric: lining-nums tabular-nums; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 99px; display: inline-grid; place-items: center; background: rgba(255, 255, 255, .18); }
+.jw-chip.wait .n { background: rgba(122, 79, 14, .12); }
+.jw-chip:not(.turn):not(.wait) .n { background: #ebe6da; }
 .jw-chip.turn { background: var(--deep); border-color: var(--deep); color: #fff; }
 .jw-chip.wait { background: #f6e8cc; border-color: #ecd4a6; color: #7a4f0e; }
 .jw-sec-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
