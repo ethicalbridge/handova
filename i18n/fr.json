@@ -4840,5 +4840,10 @@
 "Reminder sent:":"Rappel envoyé :",
 "Reminders are off for this one.":"Les rappels sont désactivés pour celui-ci.",
 "Reminders sent:":"Rappels envoyés :",
-"working on it":"y travaille"
+"working on it":"y travaille",
+"No conversations yet. When you apply to a need or an organisation writes to you, the conversation appears here.":"Pas encore de conversation. Quand vous postulez à un besoin ou qu’une organisation vous écrit, la conversation apparaît ici.",
+"No messages yet":"Pas encore de message",
+"You:":"Vous :",
+"now":"maintenant",
+"unread messages":"messages non lus"
 }

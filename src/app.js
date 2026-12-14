@@ -4,6 +4,7 @@ import { config } from "./config.js";
 import { loadLang, initialLang, startTranslating, setLang, t, stripLangParam, urlLang, getLang } from "./i18n.js";
 import { initConsent, trackPage } from "./consent.js";
 import { enhance, bindHeader } from "./motion.js";
+import { refreshDock } from "./chatdock.js";
 import * as pub from "./pages/public.js";
 import * as legal from "./pages/legal.js";
 import * as uni from "./pages/universities.js";
@@ -133,6 +134,7 @@ async function renderPage() {
     if (state.user) db.from("notifications").select("id", { count: "exact", head: true }).eq("user_id", state.user.id).is("read_at", null)
       .then(({ count }) => { if (v === version && typeof count === "number" && count !== state.unread) { state.unread = count; $("#site-header").innerHTML = header(headerFor); } }).catch(() => {});
     enhance(main, r.name);
+    refreshDock();
     // A link can ask the next page to bring one element into view (e.g. the "publish" box at the end of a long form).
     try { const f = sessionStorage.getItem("hv-focus"); if (f) { sessionStorage.removeItem("hv-focus"); const el = document.getElementById(f); if (el) { el.scrollIntoView({ block: "center" }); el.focus?.({ preventScroll: true }); el.closest(".checkbox-box, section, .card")?.classList.add("flash"); } } } catch {}
     idNudge(r.name);
