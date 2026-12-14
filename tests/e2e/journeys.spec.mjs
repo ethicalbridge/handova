@@ -238,3 +238,36 @@ test("a student on the waiting list sees when they can apply", async ({ page }) 
   await expect(page.locator("form[data-form=signup] .uni-status")).toContainText("waiting list");
   await expect(page.locator("a[href='#universities']").first()).toBeAttached();
 });
+
+test("Handova rejects a need with a message, and the organisation sees why and can't send it again", async ({ page }) => {
+  const ID = "00000000-0000-4000-8000-0000000000d1";
+  await signIn(page, "admin@example.test");
+  // A copy of the seeded need, waiting for review.
+  await mockDb(page, ({ src, id }) => {
+    const db = JSON.parse(localStorage.getItem("ia-mock-db-v1"));
+    const base = db.needs.find((n) => n.id === src);
+    const later = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
+    db.needs.push({ ...base, id, title: "Review our grant proposal before submission", status: "pending", deadline: later, approved_at: null, review_note: null, declined_at: null });
+    localStorage.setItem("ia-mock-db-v1", JSON.stringify(db));
+  }, { src: NEED, id: ID });
+  await page.goto("/#admin");
+  await page.reload();
+  const card = page.locator(".review-row").filter({ hasText: "Review our grant proposal before submission" });
+  await card.locator("[data-action=admin-need][data-decision=rejected]").click();
+  const form = page.locator("form[data-form=admin-need]");
+  await expect(form).toContainText("can’t send it for review again");
+  await form.locator("[name=note]").fill("The apply-by date leaves no time for the work. Post needs at least four weeks ahead.");
+  await form.locator("[type=submit]").click();
+  await expect(toast(page)).toContainText("Decision saved");
+  await expect(page.locator(".review-row").filter({ hasText: "Review our grant proposal before submission" })).toHaveCount(0);
+
+  await signOut(page);
+  await signIn(page, "org@example.test");
+  await page.goto(`/#org/needs/${ID}`);
+  await expect(page.locator(".next-box")).toContainText("Handova couldn’t accept this need");
+  await expect(page.locator(".next-box")).toContainText("leaves no time for the work");
+  await expect(page.locator("[data-action=need-submit]")).toHaveCount(0);
+  // Editing a declined need goes back to its page.
+  await page.goto(`/#org/need/${ID}`);
+  await expect(page).toHaveURL(new RegExp(`#org/needs/${ID}`));
+});

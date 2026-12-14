@@ -337,6 +337,7 @@ function updateRow(t, r, v) {
     if (!isMember(org)) fail("permission", "42501");
     suspensionGuard();
     if (["open", "closed"].includes(r.status) && ["draft", "pending"].includes(v.status)) fail("Close a published need instead of returning it to draft.");
+    if (r.declined_at && v.status === "pending" && !isAdmin()) fail("Handova declined this need, so it can’t be sent for review again. You can post a new need instead.");
     if (!adm && v.status === "closed" && ["draft", "pending"].includes(r.status)) fail("Only a need Handova has approved can be closed. Send it for review first.");
     if (v.status === "open" && r.status !== "open") {
       if (!adm && !(r.status === "closed" && r.approved_at)) fail("Send your need for review. Handova checks every need and opens it once it is approved.");
@@ -498,7 +499,13 @@ const rpcs = {
       if (!note) fail("Write a note so the organisation knows what to change.");
       Object.assign(n, { status: "draft", review_note: note, updated_at: now() });
       notifyOrg(n.organisation_id, "need_decision", "Please update your need", note, "#org/needs/" + n.id);
-    } else fail("Choose approve or ask for changes.");
+    } else if (a.p_decision === "rejected") {
+      const note = trimmed(a.p_note).slice(0, 1000);
+      if (note.length < 5) fail("Write a short message so the organisation knows why.");
+      Object.assign(n, { status: "draft", review_note: note, declined_at: now(), updated_at: now() });
+      notifyOrg(n.organisation_id, "need_decision", "Handova couldn’t accept your need", n.title + ": " + note.slice(0, 600), "#org/needs/" + n.id);
+      adminAction("need_declined", "need", n.id, { reason: note, title: n.title });
+    } else fail("Choose approve, ask for changes or decline.");
   },
   record_first_call: (a) => {
     const u = me(), x = D.engagements.find((y) => y.id === a.p_id);

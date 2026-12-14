@@ -4847,5 +4847,14 @@
 "now":"maintenant",
 "unread messages":"messages non lus",
 "Handova was just updated. Reload to get the new version.":"Handova vient d’être mis à jour. Rechargez la page pour obtenir la nouvelle version.",
-"Reload":"Recharger"
+"Reload":"Recharger",
+"Reject this need?":"Refuser ce besoin ?",
+"It won’t be published and the organisation can’t send it for review again; they can post a new need instead. They see your message on the need and in their notifications, so explain why and what to do differently next time.":"Il ne sera pas publié et l’organisation ne pourra pas le renvoyer en vérification ; elle pourra publier un nouveau besoin à la place. Elle verra votre message sur le besoin et dans ses notifications : expliquez pourquoi et ce qu’il faudra faire autrement la prochaine fois.",
+"Message to the organisation":"Message à l’organisation",
+"Write a short message so the organisation knows why.":"Écrivez un court message pour que l’organisation sache pourquoi.",
+"Not accepted":"Non accepté",
+"Handova couldn’t accept this need. Open it to see why.":"Handova n’a pas pu accepter ce besoin. Ouvrez-le pour voir pourquoi.",
+"Handova couldn’t accept this need":"Handova n’a pas pu accepter ce besoin",
+"It won’t be published and can’t be sent for review again. You can post a new need later.":"Il ne sera pas publié et ne peut pas être renvoyé en vérification. Vous pourrez publier un nouveau besoin plus tard.",
+"Handova declined this need, so it can’t be sent for review again. You can post a new need instead.":"Handova a refusé ce besoin : il ne peut donc pas être renvoyé en vérification. Vous pouvez publier un nouveau besoin à la place."
 }

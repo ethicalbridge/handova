@@ -168,7 +168,7 @@ const STAGES = [
   ["progress", "In progress"],
   ["past", "Finished or closed"],
 ];
-const STAGE_PILL = { draft: ["Draft", "grey"], changes: ["Changes requested", "clay"], pending: ["Waiting for review", "ochre"], open: ["Open", ""], progress: ["In progress", ""], done: ["Finished", ""], closed: ["Closed", "grey"] };
+const STAGE_PILL = { draft: ["Draft", "grey"], changes: ["Changes requested", "clay"], pending: ["Waiting for review", "ochre"], open: ["Open", ""], progress: ["In progress", ""], done: ["Finished", ""], closed: ["Closed", "grey"], declined: ["Not accepted", "grey"] };
 const ORG_STATUS = { pending: ["Under review by Handova", "ochre"], changes_requested: ["Changes requested", "clay"], rejected: ["Not approved", "grey"], suspended: ["Suspended", "grey"] };
 
 function needStage(n, engs) {
@@ -179,7 +179,7 @@ function needStage(n, engs) {
 }
 // A need uses one of the 3 places while it waits for review, is open, or someone is working on it.
 const placesInUse = (needs, engs) => needs.filter((n) => n.status === "pending" || n.status === "open" || needStage(n, engs) === "progress").length;
-const stagePill = (n, st) => { const [t, tone] = STAGE_PILL[st === "draft" && n.review_note ? "changes" : st]; return pill(t, tone); };
+const stagePill = (n, st) => { const [t, tone] = STAGE_PILL[st === "draft" && n.declined_at ? "declined" : st === "draft" && n.review_note ? "changes" : st]; return pill(t, tone); };
 // Separate text pieces so each one can be translated on its own.
 const parts = (list) => list.filter(Boolean).map((x) => `<span>${x}</span>`).join(" · ");
 const quoted = (s) => `“${e(s)}”`;
@@ -267,6 +267,8 @@ export async function org(sub, id) {
     const n = id ? await result(db.from("needs").select("*").eq("id", id).maybeSingle()) : null;
     // A need Handova has approved can't be edited: what people applied to must stay the same.
     if (n && (n.status === "open" || n.status === "closed")) return { redirect: `#org/needs/${n.id}` };
+    // A need Handova declined can't be edited or sent again: its page shows why.
+    if (n && n.declined_at) return { redirect: `#org/needs/${n.id}` };
     if (n) { const sn = await result(db.from("need_safety_notes").select("personal_data_note,leak_risk_note").eq("need_id", n.id).maybeSingle()).catch(() => null); n.safeguarding = { ...(n.safeguarding || {}), ...(sn || {}) }; }
     const note = n?.review_note && n.status === "draft" ? `<div class="banner alert">${icon("alert", 22)}<p><strong>Handova asked for changes:</strong> <span data-no-i18n>${quoted(n.review_note)}</span> Update the need and send it again.</p></div>` : "";
     const info = n && (n.status === "open" || n.status === "closed") ? "" : `<div class="banner">${icon("check", 22, "#0f6f63")}<p>${approved ? "Handova checks every need before it goes live. We usually reply within two working days." : "You can write your need and send it for review now. It goes live once Handova has approved your organisation and the need."}</p></div>`;
@@ -316,7 +318,7 @@ function todoItems(o, { needs, apps, engs, hours, surveys = [] }) {
   }
   for (const x of engs.filter((y) => y.status === "active" && !y.first_call_at && !dueSince(y, hours))) out.push({ html: todoRow(`Plan your first call with ${personName(x)}`, `${quoted(x.scope?.need_title || need(x.need_id)?.title || "")} · <span>a 30–45 minute call to agree dates and how you’ll review drafts</span>`, `${x.user_id ? btn("Messages", `#conversation-for/${x.need_id}/${x.user_id}`, "sm") : ""}<button class="btn secondary sm" type="button" data-action="first-call" data-id="${x.id}">Record what we agreed</button>`) });
   for (const x of engs.filter((y) => y.status === "awaiting_signatures" && !y.org_signed_at)) out.push({ html: todoRow(`Sign the agreement with ${personName(x)}`, quoted(x.scope?.need_title || need(x.need_id)?.title || ""), btn("Review and sign", `#agreement/${x.id}`, "sm")) });
-  for (const n of needs.filter((y) => y.status === "draft" && y.review_note)) out.push({ html: todoRow(`Handova asked for changes to ${quoted(n.title)}`, `<span data-no-i18n>${e(n.review_note)}</span>`, btn("Update need", `#org/need/${n.id}`, "sm")) });
+  for (const n of needs.filter((y) => y.status === "draft" && y.review_note && !y.declined_at)) out.push({ html: todoRow(`Handova asked for changes to ${quoted(n.title)}`, `<span data-no-i18n>${e(n.review_note)}</span>`, btn("Update need", `#org/need/${n.id}`, "sm")) });
   for (const n of needs) {
     const waiting = apps.filter((a) => a.need_id === n.id && a.status === "pending");
     if (waiting.length) out.push({ html: todoRow(waiting.length === 1 ? `${e(waiting[0].person?.name || "Someone")} applied to ${quoted(n.title)}` : `${waiting.length} people applied to ${quoted(n.title)}`, "Review their messages, then accept or decline.", btn("See applicants", `#org/needs/${n.id}`, "sm")) });
@@ -346,7 +348,7 @@ function needRow(n, st, apps, engs, hours, approved) {
   const working = mine.filter((x) => x.status === "active" || x.status === "awaiting_signatures");
   const newApps = apps.filter((a) => a.need_id === n.id && a.status === "pending").length;
   let line;
-  if (st === "draft") line = n.review_note ? "Handova asked for changes. Open it to see the note." : parts(["Draft: only your organisation can see it", `last edited ${date(n.updated_at || n.created_at)}`]);
+  if (st === "draft") line = n.declined_at ? "Handova couldn’t accept this need. Open it to see why." : n.review_note ? "Handova asked for changes. Open it to see the note." : parts(["Draft: only your organisation can see it", `last edited ${date(n.updated_at || n.created_at)}`]);
   else if (st === "pending") line = parts(["Sent for review", approved ? "Handova usually replies within two working days" : "it can go live once your organisation is approved"]);
   else if (st === "open") line = parts([newApps ? plural(newApps, "new application") : "No applications yet", n.deadline ? `apply by ${date(n.deadline)}` : "", working.length ? `${plural(working.length, "person", "people")} already working on it` : ""]);
   else if (st === "progress") line = working.map((x) => `${personName(x)}: <span>${engState(x, hours, n)}</span>`).join(" · ");
@@ -383,7 +385,8 @@ async function needPage(o, approved, { needs, apps, invites, engs, hours }, id, 
   const appRow = (a) => `<div class="todo-row" style="align-items:flex-start"><div class="row" style="align-items:flex-start;flex-wrap:nowrap;min-width:0">${avatar(a.person?.name || "?", 44)}<div class="stack" style="--gap:4px;min-width:0"><a href="#profile/${a.user_id}" style="font-weight:700">${e(a.person?.name || "Professional")}</a><span class="small muted">${[e(a.person?.headline || ""), e(a.person?.country || ""), (a.person?.languages || []).length ? e(tf("Works in {langs}", { langs: a.person.languages.map((l) => t(l)).join(", ") })) : ""].filter(Boolean).join(" · ")}</span><p class="prose clamp-4" style="font-size:.97rem" data-no-i18n>${e(a.message)}</p>${a.conflict_note ? `<div class="small notice declared-link" role="note"><strong>Declared link:</strong><span data-no-i18n>${e(a.conflict_note)}</span><span>Agree with Handova how it is managed before you accept.</span></div>` : ""}</div></div><div class="todo-actions"><button class="btn sm" type="button" data-action="app-accept" data-id="${a.id}">Accept</button><button class="btn secondary sm" type="button" data-action="app-decline" data-id="${a.id}">Decline</button>${btn("Message", `#conversation-for/${a.need_id}/${a.user_id}`, "secondary sm")}</div></div>`;
   const boxes = [];
   if (st === "draft") {
-    if (n.review_note) boxes.push(box("alert", "alert", "Handova asked for changes", `<span data-no-i18n>${quoted(n.review_note)}</span> <span>Update the need and send it again.</span>`, btn("Update need", `#org/need/${n.id}`, "sm")));
+    if (n.declined_at) boxes.push(box("alert", "alert", "Handova couldn’t accept this need", `<span data-no-i18n>${quoted(n.review_note || "")}</span> <span>It won’t be published and can’t be sent for review again. You can post a new need later.</span>`, btn("All needs", "#org/needs", "secondary sm")));
+    else if (n.review_note) boxes.push(box("alert", "alert", "Handova asked for changes", `<span data-no-i18n>${quoted(n.review_note)}</span> <span>Update the need and send it again.</span>`, btn("Update need", `#org/need/${n.id}`, "sm")));
     else boxes.push(box("", "pen", "Next step: send it for review", "Only your organisation can see this need. When it is ready, send it to Handova for review.", (overdueEng(engs, hours) ? `<span class="small muted">New needs are paused until you finish and endorse the work that’s waiting.</span>` : placesInUse(needs, engs) >= 3 ? `<span class="small muted">All 3 places are in use. You can send this for review when another need is finished or closed.</span>` : `<button class="btn sm" type="button" data-action="need-submit" data-id="${n.id}">Send for review</button>`) + btn("Edit", `#org/need/${n.id}`, "secondary sm")));
   } else if (st === "pending") {
     boxes.push(box("wait", "clock", "Handova is checking this need", approved ? "We usually reply within two working days and will notify you." : "It can go live once your organisation is approved.", btn("Edit", `#org/need/${n.id}`, "secondary sm")));
