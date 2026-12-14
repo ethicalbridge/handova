@@ -12,13 +12,16 @@ const NEED_SELECT = "*, organisation:organisations(id,name,city,country,website,
 // Every published need with its state (27 Oct 2026): open ones first, then the ones already underway.
 // public_need_progress gives the state (and how many applied) without saying who.
 async function publishedNeeds() {
-  const [rows, prog] = await Promise.all([
+  // public_need_people (14 Dec 2026): who is working on a need underway or handed it over, if their profile is public.
+  const [rows, prog, people] = await Promise.all([
     result(db.from("needs").select(NEED_SELECT).in("status", ["open", "closed"]).order("created_at", { ascending: false })).catch(() => null),
     result(db.rpc("public_need_progress")).catch(() => []),
+    result(db.rpc("public_need_people")).catch(() => []),
   ]);
   if (!rows) return null;
   const by = Object.fromEntries((prog || []).map((x) => [x.need_id, x]));
-  return rows.map((n) => ({ ...n, progress: by[n.id]?.state || (n.status === "open" ? (n.deadline && n.deadline < today() ? "deadline_passed" : "open") : "closed"), applicants: by[n.id]?.applicants || 0 }));
+  const who = Object.fromEntries((people || []).map((x) => [x.need_id, { name: x.name, photo: x.photo_url, id: x.user_id }]));
+  return rows.map((n) => ({ ...n, person: ["chosen", "in_progress", "handed_over"].includes(by[n.id]?.state) ? who[n.id] || null : null, progress: by[n.id]?.state || (n.status === "open" ? (n.deadline && n.deadline < today() ? "deadline_passed" : "open") : "closed"), applicants: by[n.id]?.applicants || 0 }));
 }
 // open_more (24 Nov 2026): one professional is already chosen or working, and the need has more places.
 const isOpen = (n) => ["open", "applications", "open_more"].includes(n.progress);
