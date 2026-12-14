@@ -5,6 +5,7 @@ import { loadLang, initialLang, startTranslating, setLang, t, stripLangParam, ur
 import { initConsent, trackPage } from "./consent.js";
 import { enhance, bindHeader } from "./motion.js";
 import { refreshDock } from "./chatdock.js";
+import { checkTimeZone, submitTimeZoneAsk } from "./tz.js";
 import * as pub from "./pages/public.js";
 import * as legal from "./pages/legal.js";
 import * as uni from "./pages/universities.js";
@@ -139,6 +140,7 @@ async function renderPage() {
       .then(({ count }) => { if (v === version && typeof count === "number" && count !== state.unread) { state.unread = count; $("#site-header").innerHTML = header(headerFor); } }).catch(() => {});
     enhance(main, r.name);
     refreshDock();
+    if (state.user) checkTimeZone();
     // A link can ask the next page to bring one element into view (e.g. the "publish" box at the end of a long form).
     try { const f = sessionStorage.getItem("hv-focus"); if (f) { sessionStorage.removeItem("hv-focus"); const el = document.getElementById(f); if (el) { el.scrollIntoView({ block: "center" }); el.focus?.({ preventScroll: true }); el.closest(".checkbox-box, section, .card")?.classList.add("flash"); } } } catch {}
     idNudge(r.name);
@@ -299,6 +301,7 @@ const forms = {
   signup: (f) => acc.submitAccount("signup", f), signin: (f) => acc.submitAccount("signin", f), reset: (f) => acc.submitAccount("reset", f),
   "new-password": (f) => acc.submitAccount("new-password", f), "change-password": (f) => acc.submitAccount("change-password", f), "email-settings": (f) => acc.submitAccount("email-settings", f),
   "org-create": (f) => acc.submitAccount("org-create", f), "resend-confirm": (f) => acc.submitAccount("resend-confirm", f), "org-edit": (f) => acc.submitAccount("org-edit", f), "org-resign": (f) => acc.submitAccount("org-resign", f), "pro-resign": (f) => acc.submitAccount("pro-resign", f), "mfa-verify": (f) => acc.submitAccount("mfa-verify", f), "mfa-enroll-verify": (f) => acc.submitAccount("mfa-enroll-verify", f), profile: (f) => acc.submitAccount("profile", f),
+  "time-zone-ask": (f) => submitTimeZoneAsk(f), "time-zone": (f) => acc.submitAccount("time-zone", f),
   "confirm-delete": (f) => acc.confirmDelete(f), team: (f) => ws.submitTeam(f), "team-invite": (f) => acc.submitTeamInvite(f), "uni-interest": (f) => uni.submitInterest(f), "public-report": (f) => legal.submitPublicReport(f),
   apply: (f) => pub.submitApply(f), invite: (f) => ws.submitInvite(f), introduce: (f) => ws.submitIntroduce(f), report: (f) => ws.submitReport(f), need: (f) => ws.submitNeed(f), "need-revise": (f) => ws.submitRevise(f), "first-call": (f) => ws.submitFirstCall(f), complete: (f) => ws.submitComplete(f), "endorse-correction": (f) => ws.submitCorrection(f), "endorse-edit": (f) => ws.submitEditEndorsement(f),
   sign: (f) => eng.submitEngagement("sign", f), "log-hours": (f) => eng.submitEngagement("log-hours", f), message: (f) => eng.submitEngagement("message", f),

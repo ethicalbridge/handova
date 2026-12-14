@@ -1,10 +1,11 @@
 import { locale, getLang, t, tf } from "../i18n.js";
 import { db, state, result, e, openDialog, closeDialog, toast, go, withForm, invalidMessage, fieldError, fieldErrors, fieldProblem, val, loadSession, homeFor, errorMessage } from "../core.js";
-import { icon, mark, avatar, eyebrow, field, select, check, formEnd, btn, back, languagePicker, skillPicker, avatarFor, countrySelect, entryEditor, readEntries, dropdown, TIMEZONES, setEntryLogoUpload } from "../ui.js";
+import { icon, mark, avatar, eyebrow, field, select, check, formEnd, btn, back, languagePicker, skillPicker, avatarFor, countrySelect, entryEditor, readEntries, dropdown, setEntryLogoUpload } from "../ui.js";
 
 const HOURS_MONTH = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20, 30, 40].map((h) => [String(h), `${h} hours a month`]);
 import { list, languages, safeURL, date, EXPERIENCE_LEVELS, STUDY_LEVELS, isStudentLevel } from "../utils.js";
 import { config } from "../config.js";
+import { zoneSelect, guessZone, saveMyZone, cityName, deviceZone, labelFor } from "../tz.js";
 import { STAFF_SIZES } from "../survey.js";
 import { PRO_AGREEMENT, PRO_AGREEMENT_VERSION, proAgreementText, ORG_AGREEMENT, ORG_AGREEMENT_VERSION, orgAgreementText, platformAgreementView, loadAgreementCopy } from "../agreement.js";
 
@@ -302,7 +303,7 @@ export function profileForm(p = {}) {
         ${field("headline", "Title", { value: p.headline, required: true, attrs: 'maxlength="160" placeholder="e.g. Lawyer · strategist · organisation builder"', hint: "One line under your name." })}
         <div class="pf-meta">
           ${countrySelect("country", "Country", p.country || "", { required: true })}
-          ${dropdown("location", "Time zone", TIMEZONES, p.location || "", { required: true, empty: "Choose a time zone" })}
+          ${zoneSelect("time_zone", "Time zone", state.timeZone || guessZone(p.location), { required: true, hint: p.location && !state.timeZone && !guessZone(p.location) ? tf("Your profile said {label}. Choose the city you live in.", { label: `<span data-no-i18n>${e(p.location)}</span>` }) : "" })}
           ${dropdown("hours_available", "Hours you commit each month", HOURS_MONTH, String(Math.max(Number(p.hours_available) || 4, 4)), { required: true, empty: "", hint: "At least 4. Organisations plan around it." })}
         </div>
         ${dropdown("experience_level", "Experience", EXPERIENCE_LEVELS, p.experience_level || "", { required: true, empty: "Choose your experience level", hint: "Shown on your profile. Organisations can filter by it." })}
@@ -709,7 +710,8 @@ export async function mfaEnroll() {
 
 export async function account() {
   if (!state.user) return { redirect: "#signin?next=%23account" };
-  const pref = await result(db.from("user_settings").select("email_notifications").eq("user_id", state.user.id).maybeSingle()).catch(() => null);
+  const pref = await result(db.from("user_settings").select("email_notifications,time_zone").eq("user_id", state.user.id).maybeSingle()).catch(() => null);
+  if (pref) state.timeZone = pref.time_zone || "";
   const emailOn = pref ? pref.email_notifications !== false : true;
   const mfaOn = (state.isAdmin || state.needsMfa) ? await db.auth.mfa?.listFactors?.().then((r) => (r?.data?.totp || []).some((f) => f.status === "verified")).catch(() => false) : false;
   const mfaCard = state.isAdmin || state.needsMfa ? `<div class="card stack"><h2 style="font-size:1.6rem">Two-step sign-in</h2>${mfaOn ? `<p>${icon("check", 18, "#0f6f63")} <strong>On.</strong> Admin access needs a code from your authenticator app each time you sign in.</p>` : `<p class="muted">Protect admin access with a 6-digit code from an app on your phone, so a password alone isn’t enough. Once it is on, Handova asks for the code every time you sign in.</p><div><button class="btn" type="button" data-action="mfa-enroll">Set up two-step sign-in</button></div>`}</div>` : "";
@@ -717,11 +719,24 @@ export async function account() {
     ${eyebrow("Account and privacy")}<h1 style="font-size:clamp(2.2rem,4vw,3.4rem)">Your account</h1>
     <div class="card stack"><h2 style="font-size:1.6rem">Sign-in details</h2><p><strong>Email:</strong> ${e(state.user.email)}</p><form class="form" data-form="change-password">${field("password", "New password", { type: "password", required: true, attrs: 'autocomplete="new-password" minlength="12" maxlength="128"', hint: "At least 12 characters." })}${field("password2", "Repeat new password", { type: "password", required: true, attrs: 'autocomplete="new-password" minlength="12" maxlength="128"' })}${formEnd("Change password")}</form></div>
     ${mfaCard}
+    ${timeZoneCard(pref?.time_zone || "")}
     <div class="card stack"><h2 style="font-size:1.6rem">Email notifications</h2><p class="muted">We email you when something needs your attention: a new application or invitation, a decision, an agreement to sign, hours to review, a new message (at most one message email every 30 minutes), a new need that matches your skills and, for organisations, the six-month check-in. Emails show a short title, a one-line summary and a link. They never include what people write in Messages.</p><form class="form" data-form="email-settings">${check("email_notifications", "Send me email notifications", emailOn)}${state.isAdmin ? `<p class="small muted">As an admin, you always get report and identity-check alerts by email.</p>` : ""}${formEnd("Save email preference")}</form></div>
     <div class="card stack"><h2 style="font-size:1.6rem">Your data</h2><p class="muted">Your profile is public only when you publish it and it is approved. Applications, messages and agreements are visible only to you and the organisation involved. Read the <a href="#privacy">privacy notice</a>.</p><p class="muted">Download a copy of the information Handova holds about you, as a file you can open or keep. For any other privacy request, write to <a href="mailto:${e(config.contactEmail)}">${e(config.contactEmail)}</a>.</p><div><button class="btn secondary" type="button" data-action="export-data">${icon("download", 16)} Download my data</button></div></div>
     <div class="card stack" style="border-color:#e6b9a6"><h2 style="font-size:1.6rem">Delete your account</h2>${deleteWording()}${state.profile ? `<p><a href="#profile/${e(state.user.id)}" style="font-weight:700">Save your impact CV as PDF first</a> <span class="small muted">Open it and choose Save as PDF.</span></p>` : ""}<div><button class="btn danger" type="button" data-action="delete-account">Delete my account</button></div></div>
   </div></div>`;
   return { title: "Account and privacy", html };
+}
+
+// Time zone (14 Dec 2026): a city for the person, and one for each organisation they manage.
+function timeZoneCard(tz) {
+  const mine = tz || guessZone(state.profile?.location);
+  const dz = deviceZone();
+  const orgs = (state.memberships || []).filter((m) => m.organisation);
+  return `<div class="card stack" id="time-zone" tabindex="-1"><h2 style="font-size:1.6rem">Time zone</h2><p class="muted">Call times are shown in your time zone, with the other person's time beside it. Choose a city: it follows summer time on its own.</p>
+    <form class="form" data-form="time-zone" novalidate><div class="stack" style="--gap:14px">
+      ${zoneSelect("time_zone", "Your time zone", mine, { required: true, hint: dz && dz !== mine ? tf("This device is set to {city}.", { city: `<span data-no-i18n>${e(cityName(dz))}</span>` }) : "" })}
+      ${orgs.map((m) => zoneSelect(`org_tz_${m.organisation_id}`, tf("Time zone of {org}", { org: `<span data-no-i18n>${e(m.organisation.name)}</span>` }), m.organisation.time_zone || "", { empty: "Choose a city", hint: "Shown to professionals beside call times. Anyone on your team can change it." })).join("")}
+    </div>${formEnd("Save time zone")}</form></div>`;
 }
 
 // ---------- submissions ----------
@@ -796,6 +811,17 @@ export async function submitAccount(kind, form) {
     else await result(db.from("user_settings").insert({ user_id: state.user.id, email_notifications: on }));
     toast(on ? "Email notifications are on." : "Email notifications are off. You will still see updates in the bell.");
   });
+  if (kind === "time-zone") return withForm(form, async (fd) => {
+    const tz = val(fd, "time_zone");
+    if (!tz) throw fieldError(form.querySelector('[name="time_zone"]'), "Choose your time zone.");
+    await saveMyZone(tz);
+    for (const m of state.memberships || []) {
+      const v = fd.get(`org_tz_${m.organisation_id}`);
+      if (v != null && String(v) && String(v) !== (m.organisation?.time_zone || "")) await result(db.rpc("set_org_time_zone", { p_org: m.organisation_id, p_tz: String(v) }));
+    }
+    await loadSession();
+    toast(tf("Saved. Your time zone is {city}.", { city: cityName(tz) }));
+  });
   if (kind === "new-password" || kind === "change-password") return withForm(form, async (fd) => {
     if (String(fd.get("password")) !== String(fd.get("password2"))) throw fieldError(form.querySelector('[name="password2"]'), "The two passwords don’t match.");
     if (String(fd.get("password")).length < 12) throw fieldError(form.querySelector('[name="password"]'), "Use at least 12 characters.");
@@ -863,7 +889,8 @@ export async function submitAccount(kind, form) {
     else if (!/^https:\/\/([a-z]{2,3}\.)?linkedin\.com\/\S+$/i.test(linkedin)) problems.push([q("linkedin"), "Use your LinkedIn profile address, starting with https://www.linkedin.com/"]);
     const entries = (kind) => { try { return readEntries(form, kind); } catch (err) { problems.push([err.field || form.querySelector(`[data-entry-editor="${kind}"]`), err.message]); return null; } };
     const xp = entries("experience"), ed = entries("education");
-    const row = { linkedin, user_id: state.user.id, name: val(fd, "name"), headline: val(fd, "headline"), bio: val(fd, "bio"), experience_items: xp || [], education_items: ed || [], photo_url: val(fd, "photo_url"), skills: list(val(fd, "skills"), 200), languages: (() => { try { return languages(val(fd, "languages")); } catch (err) { if (val(fd, "languages")) problems.push([q("languages"), err.message]); return []; } })(), location: val(fd, "location"), country: val(fd, "country"), arrangement: "Remote", hours_available: Number(val(fd, "hours_available") || 0), website: safeURL(website), age_confirmed: signedCurrent() || needsResign() ? true : fd.has("age_confirmed"), unpaid_confirmed: signedCurrent() || needsResign() ? true : fd.has("unpaid_confirmed"), published: fd.has("published") };
+    const row = { linkedin, user_id: state.user.id, name: val(fd, "name"), headline: val(fd, "headline"), bio: val(fd, "bio"), experience_items: xp || [], education_items: ed || [], photo_url: val(fd, "photo_url"), skills: list(val(fd, "skills"), 200), languages: (() => { try { return languages(val(fd, "languages")); } catch (err) { if (val(fd, "languages")) problems.push([q("languages"), err.message]); return []; } })(), location: labelFor(val(fd, "time_zone")), country: val(fd, "country"), arrangement: "Remote", hours_available: Number(val(fd, "hours_available") || 0), website: safeURL(website), age_confirmed: signedCurrent() || needsResign() ? true : fd.has("age_confirmed"), unpaid_confirmed: signedCurrent() || needsResign() ? true : fd.has("unpaid_confirmed"), published: fd.has("published") };
+    if (!val(fd, "time_zone")) problems.push([q("time_zone"), "Choose your time zone."]);
     if (!row.skills.length) problems.push([q("skills"), "Add at least one skill."]);
     if (!row.languages.length) problems.push([q("languages"), "Choose at least one language you can work in."]);
     if (xp && !xp.length) problems.push([form.querySelector('[data-entry-editor="experience"] button') || form.querySelector('[data-entry-editor="experience"]'), "Add at least one role under Experience."]);
@@ -897,6 +924,8 @@ export async function submitAccount(kind, form) {
     if (exists) { const { user_id, ...upd } = row; await result(db.from("profiles").update(upd).eq("user_id", state.user.id)); }
     else await result(db.from("profiles").insert(row));
     if (!exists && state.user.user_metadata?.role !== "professional") await db.auth.updateUser({ data: { role: "professional" } });
+    // The city behind the profile's "UTC+8" label, used for call times.
+    if (val(fd, "time_zone") !== state.timeZone) await saveMyZone(val(fd, "time_zone"));
     // Experience level, studies and the private career stage are saved together.
     await result(db.rpc("save_experience", { p_level: val(fd, "experience_level"), p_student: studyValues(fd) }));
     // Tidy up the previous photo once the new one is saved (best effort).

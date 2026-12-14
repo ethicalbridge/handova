@@ -86,13 +86,20 @@ export function errorMessage(err) {
 }
 
 let toastTimer;
-export function toast(message, isError = false) {
+// action: an optional link after the message, e.g. { href: "#account", label: "Change" }.
+export function toast(message, isError = false, action = null) {
   const t = $("#toast");
   t.textContent = message;
+  if (action?.href) {
+    const a = document.createElement("a"); a.href = action.href; a.textContent = action.label; a.className = "toast-link";
+    // focus: the id of an element to bring into view on the next page (see "hv-focus" in app.js).
+    if (action.focus) a.addEventListener("click", () => { try { sessionStorage.setItem("hv-focus", action.focus); } catch {} });
+    t.append(" ", a);
+  }
   t.classList.add("show");
   clearTimeout(toastTimer);
   // Errors stay longer, so slower readers can finish them.
-  toastTimer = setTimeout(() => t.classList.remove("show"), isError ? 10000 : Math.min(12000, Math.max(4500, String(message).length * 70)));
+  toastTimer = setTimeout(() => t.classList.remove("show"), isError || action ? 12000 : Math.min(12000, Math.max(4500, String(message).length * 70)));
 }
 
 let lastFocus = null;

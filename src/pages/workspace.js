@@ -1,5 +1,6 @@
 import { db, state, result, e, openDialog, closeDialog, toast, go, withForm, invalidMessage, fieldError, fieldErrors, fieldProblem, val, loadSession } from "../core.js";
-import { icon, avatar, eyebrow, empty, btn, back, status, pill, field, select, check, formEnd, needCard, tags, languagePicker, skillPicker, dropdown, countrySelect, TIMEZONES } from "../ui.js";
+import { icon, avatar, eyebrow, empty, btn, back, status, pill, field, select, check, formEnd, needCard, tags, languagePicker, skillPicker, dropdown, countrySelect } from "../ui.js";
+import { zoneSelect, labelFor } from "../tz.js";
 import { profileForm, orgForm, identityCard, orgResignForm, proResignForm, needsResign, loadPersonState, suspendedBanner } from "./account.js";
 import { list, languages, date, plural, today, SKILL_GROUPS, extraThisMonth, monthHours, waitingState, safeURL } from "../utils.js";
 import { getLang, t, tf, locale } from "../i18n.js";
@@ -664,6 +665,13 @@ async function talentLanguages() {
   return [...MAIN_LANGS, ...[...seen.values()].sort((a, b) => a.localeCompare(b))];
 }
 
+// The need's time zone (14 Dec 2026): picked as a city, saved as its "UTC+2" label as before. An older label that
+// isn't the organisation's city stays selectable as it is.
+function needZone(n, o) {
+  const cur = n.location || "", orgTz = o.time_zone || "";
+  const value = /\//.test(cur) ? cur : cur && orgTz && labelFor(orgTz) === cur ? orgTz : cur;
+  return zoneSelect("location", "Time zone", value, { empty: "Any time zone", extra: cur && !/\//.test(value) ? [[cur, cur]] : [] });
+}
 function needForm(n, o, approved, langs, full = false) {
   n = n || {};
   const { challenge, success } = splitSuccess(n.description || "");
@@ -676,7 +684,7 @@ function needForm(n, o, approved, langs, full = false) {
     ${skillPicker("skills", "Skills involved", n.skills || [], { hint: "Pick the skills this need calls for." })}
     ${languagePicker("languages", "Working languages", n.languages || [], { hint: "Support in any one of these is welcome. These are the languages our professionals work in.", options: langs })}
     ${dropdown("hours", "Estimated hours", [2, 4, 6, 8, 10, 12, 14, 16].map((h) => [String(h), `${h} hours`]), String(n.hours || 8), { required: true, hint: "As a guide: a review or advice takes 2–6 hours, a plan or template 6–10, a framework, manual or tool 10–16." })}
-    ${dropdown("location", "Time zone", TIMEZONES, n.location || "", { empty: "Any time zone" })}
+    ${needZone(n, o)}
     <input type="hidden" name="country" value="${e(o.country || n.country || "")}">
     ${field("deadline", "Apply by (optional)", { value: n.deadline, type: "date", attrs: `min="${fromToday(14)}"`, hint: "At least two weeks from today, so professionals have time to apply." })}
     ${/* One need, one professional (24 Nov 2026): no "people needed" choice; choosing someone closes the need. */""}
@@ -775,7 +783,7 @@ export async function submitNeed(form) {
     const success = val(fd, "success").replace(/\s+/g, " ");
     const description = joinSuccess(val(fd, "description"), success);
     if (description.length > 6000) throw fieldError(form.querySelector('[name="description"]'), "The challenge and “Success looks like” together must stay under 6,000 characters. Please shorten one of them.");
-    const row = { title: val(fd, "title"), description, output: val(fd, "output"), skills: list(val(fd, "skills")), languages: languages(val(fd, "languages")), hours: Number(val(fd, "hours")), arrangement: "Remote", location: val(fd, "location"), country: val(fd, "country"), deadline: val(fd, "deadline") || null, places: 1, status: val(fd, "status"), no_vulnerable_contact: true, safeguarding };
+    const row = { title: val(fd, "title"), description, output: val(fd, "output"), skills: list(val(fd, "skills")), languages: languages(val(fd, "languages")), hours: Number(val(fd, "hours")), arrangement: "Remote", location: /\//.test(val(fd, "location")) ? labelFor(val(fd, "location")) : val(fd, "location"), country: val(fd, "country"), deadline: val(fd, "deadline") || null, places: 1, status: val(fd, "status"), no_vulnerable_contact: true, safeguarding };
     // Sensitive explanations live in their own table (org members and Handova only), not on the public need.
     const notes = { personal_data_note: safeguarding.personal_data_note || "", leak_risk_note: safeguarding.leak_risk_note || "" };
     delete safeguarding.personal_data_note; delete safeguarding.leak_risk_note;

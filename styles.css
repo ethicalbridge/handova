@@ -367,6 +367,8 @@ dialog::backdrop { background: rgba(16, 48, 44, 0.45); }
 .dialog-close { position: absolute; right: 14px; top: 14px; }
 #toast { position: fixed; left: 50%; bottom: 24px; width: max-content; z-index: 60; transform: translate(-50%, 140%); max-width: calc(100% - 32px); padding: 14px 20px; border-radius: 14px; background: var(--deep); color: var(--paper); font-weight: 600; opacity: 0; pointer-events: none; transition: transform 0.25s, opacity 0.25s; }
 #toast.show { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
+#toast .toast-link { color: #f6e8cc; text-decoration: underline; text-underline-offset: 3px; }
+#toast .toast-link:focus-visible { outline: 2px solid #f6e8cc; outline-offset: 2px; border-radius: 4px; }
 .consent p { flex: 1 1 380px; margin: 0; font: 400 .875rem/1.35 Arial, sans-serif; }
 .consent { position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 55; display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; max-width: 920px; margin-inline: auto; padding: 12px 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
 .consent .btn { min-height: 36px; padding: 6px 12px; font: 600 .875rem/1.2 Arial, sans-serif; }
