@@ -25,7 +25,9 @@ function stateOf(m) {
 }
 
 export async function calendarPage({ organisationId = null } = {}) {
-  const [rows, token] = await Promise.all([result(db.rpc("my_calls")).catch(() => []), result(db.rpc("my_calendar_token")).catch(() => null)]);
+  // The subscription link was taken off the page on 14 Dec 2026 (Julieta): calls are added one by one with
+  // "Add to calendar" and the confirmation email's calendar file. subscribeCard() stays below, unused.
+  const rows = await result(db.rpc("my_calls")).catch(() => []);
   const tz = (rows || []).map((r) => r.my_tz).find(okZone) || deviceZone() || "UTC";
   const calls = (rows || []).filter((r) => (organisationId ? r.organisation_id === organisationId && r.my_side === "organisation" : r.my_side === "professional")).map((r) => ({ ...r, my_tz: tz, day: wallClock(r.starts_at, tz).day }));
   const html = `<div class="stack cal-page" style="--gap:22px">
@@ -33,7 +35,6 @@ export async function calendarPage({ organisationId = null } = {}) {
       <p class="muted small cal-tz">${icon("globe", 15)} <span>${tf("Times in your time zone: {city}.", { city: `<span data-no-i18n>${e(place(tz))} (${e(utcLabel(offsetMinutes(tz)))})</span>` })}</span> <a href="#account" data-action="goto-focus" data-href="#account" data-target="time-zone">${t("Change")}</a></p></div>
     <section class="card cal-month" aria-labelledby="cal-title"><div class="cal-bar"><button class="cal-nav" type="button" data-cal="prev" aria-label="${e(t("Previous month"))}">${icon("back", 18)}</button><h2 id="cal-title" aria-live="polite"></h2><button class="cal-nav" type="button" data-cal="next" aria-label="${e(t("Next month"))}">${icon("arrow", 18)}</button><button class="btn secondary sm cal-today" type="button" data-cal="today">${t("Today")}</button></div><div class="cal-grid" role="group" aria-labelledby="cal-title"></div></section>
     <section class="cal-list-wrap" aria-live="polite"></section>
-    <section class="card cal-sub" id="cal-sub">${subscribeCard(token)}</section>
   </div>`;
   return { html, after: () => wire(calls, tz) };
 }
