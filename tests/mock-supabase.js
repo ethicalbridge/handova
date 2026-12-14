@@ -848,6 +848,14 @@ const rpcs = {
   // 20261027000100: the state of every published need, later apply-by dates, unfinished sign-ups.
   // Home hero (18 Nov 2026): public endorsements from handovers.
   public_endorsements: () => D.engagements.filter((x) => x.status === "completed" && x.endorsement).map((x) => ({ need_title: x.scope?.need_title, organisation: x.scope?.organisation, organisation_country: x.scope?.organisation_country || "", endorsement: x.endorsement, endorsed_by_role: x.endorsed_by_role || "", user_id: x.user_id, still_in_use: x.followup_in_use ?? null, completed: x.completed_at })),
+  // Messages button (14 Dec 2026): your conversations with unread counts; reads are kept in D.conversation_reads.
+  my_conversations: () => { const u = me(); D.conversation_reads = D.conversation_reads || []; return D.conversations.filter((c) => visible("conversations", c)).map((c) => {
+    const n = D.needs.find((x) => x.id === c.need_id) || {}, o = D.organisations.find((x) => x.id === n.organisation_id) || {}, p = D.profiles.find((x) => x.user_id === c.user_id) || {};
+    const ms = D.messages.filter((m) => m.conversation_id === c.id && (m.kind || "user") === "user").sort((a, b) => (a.created_at < b.created_at ? -1 : 1)), last = ms[ms.length - 1];
+    const read = D.conversation_reads.find((r) => r.conversation_id === c.id && r.user_id === u)?.last_read_at || "";
+    return { id: c.id, need_id: c.need_id, need_title: n.title, status: c.status, other_name: c.user_id === u ? o.name : p.name || "Professional", other_image: c.user_id === u ? o.logo_url || "" : p.photo_url || "", last_body: last?.body || null, last_at: last?.created_at || c.created_at, last_mine: last ? last.sender_id === u : null, unread: ms.filter((m) => m.sender_id !== u && m.created_at > read).length };
+  }).sort((a, b) => (a.last_at < b.last_at ? 1 : -1)); },
+  mark_conversation_read: ({ p_conversation }) => { D.conversation_reads = (D.conversation_reads || []).filter((r) => !(r.conversation_id === p_conversation && r.user_id === me())); D.conversation_reads.push({ conversation_id: p_conversation, user_id: me(), last_read_at: new Date().toISOString() }); return null; },
   // Need cards (14 Dec 2026): who works on a need underway or handed over.
   public_need_people: () => D.engagements.filter((x) => ["awaiting_signatures", "active", "completed"].includes(x.status)).map((x) => { const p = D.profiles.find((y) => y.user_id === x.user_id) || {}; return { need_id: x.need_id, user_id: x.user_id, name: p.name || "Professional", photo_url: p.photo_url || "", status: x.status }; }),
   public_need_progress: () => D.needs.filter((n) => ["open", "closed"].includes(n.status) && n.approved_at && orgApproved(n.organisation_id)).map((n) => {

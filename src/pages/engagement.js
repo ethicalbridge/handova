@@ -5,6 +5,7 @@ import { date, today, safeURL } from "../utils.js";
 import { notFound } from "./public.js";
 import { CONTRIBUTION_VERSION, contributionSections, contributionText, contributionHtml, contributionView, loadAgreementCopy } from "../agreement.js";
 import { needsResign, loadPersonState, idVideoText } from "./account.js";
+import { markRead } from "../chatdock.js";
 
 export async function agreement(id) {
   if (!state.user) return { redirect: `#signin?next=${encodeURIComponent("#agreement/" + id)}` };
@@ -150,6 +151,7 @@ export async function conversation(id) {
   const after = () => {
     const log = document.getElementById("messages"), ta = document.getElementById("f-body");
     if (log) log.scrollTop = log.scrollHeight;
+    markRead(id); // the messages button and the bell stop counting this conversation
     if (ta) {
       const grow = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 200) + "px"; };
       ta.addEventListener("input", grow);
@@ -176,6 +178,7 @@ async function refreshChat(id) {
   }
   const msgs = await result(db.from("messages").select("*").eq("conversation_id", id).order("created_at"));
   if (msgs.length) log.dataset.last = msgs[msgs.length - 1].created_at;
+  markRead(id);
   if (String(msgs.length) === log.dataset.count) return;
   const c = await result(db.from("conversations").select("user_id, need:needs(organisation:organisations(name)), person:profiles(user_id,name)").eq("id", id).maybeSingle());
   const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
