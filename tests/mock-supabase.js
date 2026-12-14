@@ -21,7 +21,7 @@ function seed() {
     ],
     admins: [{ user_id: ADMIN }],
     profiles: [{ user_id: TAL, name: "Amina Okoro", headline: "Research and impact measurement", bio: "I turn complex evidence into clear decisions for community-led organisations.", experience: "Independent researcher, 2022 to now", location: "Nairobi · UTC+3", country: "Kenya", skills: ["Research", "Data analysis", "Training"], languages: ["English", "Swahili"], hours_available: 12, arrangement: "Remote", website: "", age_confirmed: true, unpaid_confirmed: true, published: true, review_status: "approved", approved_at: now(), created_at: now(), updated_at: now() }],
-    organisations: [{ id: ORG, name: "Community Research Lab", country: "Kenya", city: "Kisumu", website: "https://example.org", summary: "A community research group helping village committees use evidence.", org_type: "Community organisation", locally_led_confirmed: true, status: "approved", approved_at: now(), created_at: now() }],
+    organisations: [{ id: ORG, name: "Community Research Lab", country: "Kenya", city: "Kisumu", time_zone: "Africa/Nairobi", website: "https://example.org", summary: "A community research group helping village committees use evidence.", org_type: "Community organisation", locally_led_confirmed: true, status: "approved", approved_at: now(), created_at: now() }],
     organisation_members: [{ organisation_id: ORG, user_id: ORGU, role: "owner", full_name: "Wanjiru Kamau", created_at: now() }],
     needs: [{ id: NEED, organisation_id: ORG, title: "Create an accessible outcome report", description: "Help our team turn survey findings into an accessible report with a reusable template.", output: "A report template\nA short handover session", skills: ["Research", "Design"], languages: ["English", "Swahili"], hours: 8, arrangement: "Remote", location: "East Africa", country: "Kenya", deadline: null, places: 1, no_vulnerable_contact: true, status: "open", approved_at: now(), created_at: now(), updated_at: now() }],
     applications: [], invitations: [], conversations: [], messages: [], engagements: [], hours: [], reports: [], saved_needs: [], notifications: [], user_settings: [], agreement_signatures: [], app_settings: [{ key: "require_id_verification", value: "true" }], id_verifications: [],
@@ -65,6 +65,8 @@ const safetyCheck = (sg = {}) => {
   if (["remote", "no_contact", "no_child_images", "no_money"].some((k) => sg[k] !== "yes")) fail("Confirm the safety questions before sending the need for review: all work is remote, no contact with the people you serve, no images of children, and no handling of your money.");
   if (!["none", "exception"].includes(sg.personal_data) || ["leak_risk", "distressing", "regulated"].some((k) => !["no", "yes"].includes(sg[k]))) fail("Answer every safety question before sending the need for review.");
 };
+// valid_time_zone: a name the browser (standing in for Postgres) knows.
+const validZone = (tz) => { try { new Intl.DateTimeFormat("en", { timeZone: tz }); return String(tz).length <= 64; } catch { return false; } };
 const needOrg = (n) => D.needs.find((x) => x.id === n)?.organisation_id;
 const isParty = (c) => !!c && (own(c.user_id) || isMember(needOrg(c.need_id)));
 const notify = (user, kind, title, body = "", link = "", ref = null) => user && D.notifications.push({ id: uid(), user_id: user, kind, title, body, link, ref, read_at: null, created_at: now() });
@@ -857,6 +859,29 @@ const rpcs = {
   // Home hero (18 Nov 2026): public endorsements from handovers.
   public_endorsements: () => D.engagements.filter((x) => x.status === "completed" && x.endorsement).map((x) => ({ need_title: x.scope?.need_title, organisation: x.scope?.organisation, organisation_country: x.scope?.organisation_country || "", endorsement: x.endorsement, endorsed_by_role: x.endorsed_by_role || "", user_id: x.user_id, still_in_use: x.followup_in_use ?? null, completed: x.completed_at })),
   // Messages button (14 Dec 2026): your conversations with unread counts; reads are kept in D.conversation_reads.
+  // 20261214115328_time_zones_as_cities: a city time zone per person and per organisation.
+  set_my_time_zone: ({ p_tz }) => {
+    const u = me(); if (!u) fail("Please sign in.");
+    const tz = trimmed(p_tz) || null;
+    if (tz && !validZone(tz)) fail("Choose a time zone from the list.");
+    const row = D.user_settings.find((r) => r.user_id === u);
+    if (row) Object.assign(row, { time_zone: tz, updated_at: now() }); else D.user_settings.push({ user_id: u, email_notifications: true, time_zone: tz, updated_at: now() });
+    return null;
+  },
+  set_org_time_zone: ({ p_org, p_tz }) => {
+    if (!isMember(p_org)) fail("You are not a member of this organisation.");
+    const tz = trimmed(p_tz) || null;
+    if (tz && !validZone(tz)) fail("Choose a time zone from the list.");
+    const o = D.organisations.find((x) => x.id === p_org); if (o) o.time_zone = tz;
+    return null;
+  },
+  party_time_zones: ({ p_conversation }) => {
+    const c = D.conversations.find((x) => x.id === p_conversation);
+    if (!c || !isParty(c)) fail("You are not part of this conversation.");
+    const live = D.engagements.some((e) => e.need_id === c.need_id && e.user_id === c.user_id && ["active", "completed"].includes(e.status));
+    const zoneOf = (u) => D.user_settings.find((r) => r.user_id === u)?.time_zone || null;
+    return [{ mine: zoneOf(me()), professional: own(c.user_id) || live ? zoneOf(c.user_id) : null, organisation: D.organisations.find((o) => o.id === needOrg(c.need_id))?.time_zone || null }];
+  },
   my_conversations: () => { const u = me(); D.conversation_reads = D.conversation_reads || []; return D.conversations.filter((c) => visible("conversations", c)).map((c) => {
     const n = D.needs.find((x) => x.id === c.need_id) || {}, o = D.organisations.find((x) => x.id === n.organisation_id) || {}, p = D.profiles.find((x) => x.user_id === c.user_id) || {};
     const ms = D.messages.filter((m) => m.conversation_id === c.id && (m.kind || "user") === "user").sort((a, b) => (a.created_at < b.created_at ? -1 : 1)), last = ms[ms.length - 1];

@@ -11,7 +11,8 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["list"], ["github"]] : "list",
-  use: { baseURL: `http://127.0.0.1:${port}/`, locale: "en-GB", trace: "retain-on-failure" },
+  // Nairobi, like the seeded professional's "UTC+3" profile, so the time zone check after sign-in saves quietly.
+  use: { baseURL: `http://127.0.0.1:${port}/`, locale: "en-GB", timezoneId: "Africa/Nairobi", trace: "retain-on-failure" },
   projects: [
     { name: "phone", use: { browserName: "chromium", viewport: { width: 390, height: 844 }, isMobile: false } },
     { name: "desktop", use: { browserName: "chromium", viewport: { width: 1280, height: 900 } } },
