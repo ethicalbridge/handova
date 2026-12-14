@@ -98,12 +98,14 @@ export async function workspace(sub, params = new URLSearchParams()) {
     const ch = changes.filter((h) => h.engagement_id === x.id);
     const title = x.scope?.need_title, org = orgOf(x);
     const deliver = `<span class="jw-sp"></span><button class="link-btn" type="button" data-action="mark-delivered" data-id="${x.id}">I’ve delivered everything</button>`;
+    // Any active contribution can plan a call (14 Dec 2026), not only the first one.
+    const planBtn = (cls = "secondary") => `<button class="btn ${cls} sm" type="button" data-action="plan-call-for" data-need="${x.need_id}" data-user="${uid}">${icon("calendar", 16)}<span>Plan a call</span></button>`;
     const logBtn = (cls) => `<button class="btn ${cls} sm" type="button" data-action="goto-focus" data-href="#agreement/${x.id}" data-target="log-form">${cls ? "Log more time" : "Log time"}</button>`;
     if (ch.length) {
       const h = ch[0];
       turn.push(jcard("urgent", pill(ch.length === 1 ? "Correction asked" : tf("{n} corrections asked", { n: String(ch.length) }), "clay"), tf("Correct your time entry for {date}", { date: date(h.work_date, { day: "numeric", month: "short" }) }),
         `${needLine(title, e(org))}${h.review_note ? `<p class="jw-note clay"><span>Their note:</span> <q data-no-i18n>${e(h.review_note)}</q></p>` : ""}${hoursBar(x)}${steps(3, "u")}`,
-        `<a class="btn clay sm" href="#agreement/${x.id}">Correct the entry</a>${logBtn("secondary")}${deliver}`));
+        `<a class="btn clay sm" href="#agreement/${x.id}">Correct the entry</a>${logBtn("secondary")}${planBtn()}${deliver}`));
     } else if (!x.first_call_at) {
       // Calls (14 Dec 2026): a proposal to answer, a booked call, or one waiting for the organisation (under Waiting on others).
       const cs = calls.filter((r) => r.engagement_id === x.id), forMe = cs.find(waitingForMe), booked = cs.find((r) => r.status === "confirmed");
@@ -115,7 +117,7 @@ export async function workspace(sub, params = new URLSearchParams()) {
       } else if (booked) {
         turn.push(jcard("mine", pill("First call booked"), tf("First call with {org}: {when}", { org, when: whenText(booked) }),
           `${needLine(title, e(org))}${slotHtml(booked)}<p class="small muted">It counts as held once it ends, and the call counts as time on this contribution.</p>${hoursBar(x)}${steps(3)}`,
-          `${joinLink(booked)}${btn("Open the conversation", `#conversation/${booked.conversation_id}`, "secondary sm")}${logBtn("secondary")}${deliver}`));
+          `${joinLink(booked)}${btn("Open the conversation", `#conversation/${booked.conversation_id}`, "secondary sm")}${logBtn("secondary")}${planBtn()}${deliver}`));
       } else if (!cs.length) {
         turn.push(jcard("mine", pill("Signed by both"), tf("Plan your first call with {org}", { org }),
           `${needLine(title, e(org))}<p class="small muted">30–45 minutes to meet and agree how you’ll work. The call counts as time on this contribution.</p>${hoursBar(x)}${steps(3)}`,
@@ -124,7 +126,7 @@ export async function workspace(sub, params = new URLSearchParams()) {
     } else {
       turn.push(jcard("mine", pill("Working"), tf("Log your time on {need}", { need: title || "" }),
         `${needLine("", e(org), p.published && p.review_status === "approved" ? `<a href="#profile/${uid}">${x.show_in_progress === false ? "hidden from your profile" : "shown on your profile as in progress"}</a>` : "")}${hoursBar(x)}${steps(3)}`,
-        `${logBtn("")}${btn("Message them", `#conversation-for/${x.need_id}/${uid}`, "secondary sm")}${deliver}`));
+        `${logBtn("")}${planBtn()}${btn("Message them", `#conversation-for/${x.need_id}/${uid}`, "secondary sm")}${deliver}`));
     }
   }
   // Other calls waiting for an answer (check-ins after the first call).
@@ -479,7 +481,8 @@ async function needPage(o, approved, { needs, apps, invites, engs, hours, calls 
   const sumH = (list) => list.reduce((s, h) => s + Number(h.hours || 0), 0);
   const signedOn = (x) => (x.org_signed_at && x.talent_signed_at ? (x.org_signed_at > x.talent_signed_at ? x.org_signed_at : x.talent_signed_at) : null);
   const box = (kind, iconName, title, text, actions = "", extra = "") => `<section class="next-box ${kind}"><div class="next-head">${icon(iconName, 22)}<div class="stack" style="--gap:4px"><h2>${title}</h2>${text ? `<p>${text}</p>` : ""}</div></div>${extra}${actions ? `<div class="next-actions">${actions}</div>` : ""}</section>`;
-  const msgBtn = (x) => btn("Send a message", `#conversation-for/${x.need_id}/${x.user_id}`, "secondary sm");
+  const planBtn = (x) => (x.status === "active" && x.user_id ? `<button class="btn secondary sm" type="button" data-action="plan-call-for" data-need="${x.need_id}" data-user="${x.user_id}">${icon("calendar", 16)}<span>Plan a call</span></button>` : "");
+  const msgBtn = (x) => `${btn("Send a message", `#conversation-for/${x.need_id}/${x.user_id}`, "secondary sm")}${planBtn(x)}`;
 
   // ---- Pill and the line under the title ----
   const awaitingOnly = st === "progress" && !working.some((x) => x.status === "active");
@@ -507,7 +510,7 @@ async function needPage(o, approved, { needs, apps, invites, engs, hours, calls 
       const wh = waitingHours(x);
       if (x.status === "awaiting_signatures" && !x.org_signed_at) boxes.push(box("", "pen", "Next step: sign the agreement", `<span>Work and hours start when you and ${first(x)} have both signed.</span> <span>${x.talent_signed_at ? `${first(x)} has already signed.` : `${first(x)} hasn’t signed yet either.`}</span>`, btn("Review and sign", `#agreement/${x.id}`, "sm")));
       else if (x.status === "awaiting_signatures") boxes.push(box("wait", "clock", `Waiting for ${first(x)} to sign`, `You signed on ${date(x.org_signed_at)}. We’ll notify you when ${first(x)} signs. Nothing to do for now.`, msgBtn(x)));
-      else if (wh.length) { const due = wh.map((h) => addDays(h.created_at, 14)).sort()[0]; boxes.push(box("", "clock", `Next step: review ${sumH(wh)} ${sumH(wh) === 1 ? "hour" : "hours"} from ${first(x)}`, `Please review by ${date(due)}.`, "", `<div class="next-list">${wh.map((h) => hoursRow(h, x, n)).join("")}</div>`)); }
+      else if (wh.length) { const due = wh.map((h) => addDays(h.created_at, 14)).sort()[0]; boxes.push(box("", "clock", `Next step: review ${sumH(wh)} ${sumH(wh) === 1 ? "hour" : "hours"} from ${first(x)}`, `Please review by ${date(due)}.`, planBtn(x), `<div class="next-list">${wh.map((h) => hoursRow(h, x, n)).join("")}</div>`)); }
       else if (dueSince(x, hours)) { const since = dueSince(x, hours); boxes.push(box(daysSince(since) > 14 ? "alert" : "", "check", `Next step: finish and endorse ${first(x)}’s work`, `<span>${x.talent_delivered_at ? `${first(x)} told you on ${date(x.talent_delivered_at)} that everything is delivered. Check the work, then confirm what was handed over and write the endorsement.` : `All ${x.scope?.hours || n.hours} agreed hours are approved. Confirm what was handed over and write the endorsement.`}</span> <span>It’s what ${first(x)} keeps from this work.</span>${daysSince(since) > 14 ? ` <strong>New needs are paused until you do this.</strong>` : ""}`, `<button class="btn sm" type="button" data-action="complete" data-id="${x.id}">Finish and endorse</button>${msgBtn(x)}`)); }
       else if (!x.first_call_at && callsFor(x).length) {
         const cs = callsFor(x), forMe = cs.find(waitingForMe), booked = cs.find((r) => r.status === "confirmed"), mineP = cs.find((r) => r.status === "proposed" && !waitingForMe(r));
