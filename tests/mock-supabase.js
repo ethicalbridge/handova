@@ -30,7 +30,7 @@ function seed() {
   };
 }
 // Tables added after the first mock: older saved mock databases get them empty.
-const LATER = ["universities", "university_interests", "need_safety_notes", "id_consents", "id_video_requests", "user_suspensions", "removed_identities", "report_cases", "user_settings", "user_private", "survey_responses", "agreement_signatures", "id_verifications", "contribution_signatures", "completion_private", "admin_actions", "account_deletion_authorizations", "organisation_changes", "organisation_suggestions", "terms_acceptances", "client_errors", "report_case_versions", "integrity_signal_checks", "org_member_invites"];
+const LATER = ["universities", "university_interests", "need_safety_notes", "id_consents", "id_video_requests", "user_suspensions", "removed_identities", "report_cases", "user_settings", "user_private", "survey_responses", "agreement_signatures", "id_verifications", "contribution_signatures", "completion_private", "admin_actions", "account_deletion_authorizations", "organisation_changes", "organisation_suggestions", "terms_acceptances", "client_errors", "report_case_versions", "integrity_signal_checks", "org_member_invites", "meetings"];
 const load = () => { let d; try { d = JSON.parse(localStorage.getItem(KEY)) || seed(); } catch { d = seed(); } for (const t of LATER) d[t] ||= []; return d; };
 let D = load();
 const save = () => localStorage.setItem(KEY, JSON.stringify(D));
@@ -145,6 +145,8 @@ function visible(table, r) {
     case "terms_acceptances": return own(r.user_id) || admin;
     case "client_errors": return admin;
     case "organisation_members": return own(r.user_id) || isMember(r.organisation_id) || admin;
+    // 20261214120620_meetings: the two sides of the conversation, never admins.
+    case "meetings": return isParty(D.conversations.find((x) => x.id === r.conversation_id));
     // 20261020123000_org_team.sql
     case "org_member_invites": return isMember(r.organisation_id) || admin;
     default: return ["report_case_versions", "integrity_signal_checks", "client_errors"].includes(table) ? admin : false;
@@ -207,7 +209,7 @@ class Query {
   then(res, rej) { return Promise.resolve().then(() => this.run()).then(res, rej); }
   run() {
     try {
-      D = load();
+      D = load(); meetingJobs();
       const rows = D[this.t];
       if (!rows) fail(`Unknown table ${this.t}`);
       // Column grants that make a select of other columns (or *) fail, as in the database.
@@ -516,7 +518,8 @@ const rpcs = {
     const summary = trimmed(a.p_summary);
     if (summary.length < 10) fail("Add a short summary of what you agreed.");
     postMessage(conversationFor(x.need_id, x.user_id), u, summary.slice(0, 4000), "user");
-    Object.assign(x, { first_call_at: a.p_date ? `${a.p_date}T00:00:00.000Z` : now(), first_call_by: u, first_call_written: !!a.p_written });
+    // 20261214120620: a call already marked held from Handova keeps its date.
+    Object.assign(x, x.first_call_meeting_id ? { first_call_by: u, first_call_written: false } : { first_call_at: a.p_date ? `${a.p_date}T00:00:00.000Z` : now(), first_call_by: u, first_call_written: !!a.p_written });
   },
   admin_update_report: (a) => {
     requireAdmin();
@@ -652,7 +655,7 @@ const rpcs = {
     if (a.p_confirm !== true) fail("Confirm the endorsement is accurate and private details are left out.");
     if (hoursOf(e, "pending").length) fail("Review all pending hours first.");
     const due = new Date(); due.setMonth(due.getMonth() + 6);
-    Object.assign(e, { status: "completed", completed_at: now(), followup_due: due.toISOString().slice(0, 10), delivered_as_agreed: a.p_delivered, deliverables, confirmed_skills: skills, endorsement: endorse, endorsement_language: orNull(a.p_language), endorsed_by_role: trimmed(a.p_role), endorsed_by: me(), endorser_name: orNull(a.p_name), show_endorser_name: a.p_show_name ?? true, note_to_professional: orNull(trimmed(a.p_note).slice(0, 600)), rating: null });
+    Object.assign(e, { status: "completed", completed_at: now(), followup_due: due.toISOString().slice(0, 10), delivered_as_agreed: a.p_delivered, deliverables, confirmed_skills: skills, endorsement: endorse, endorsement_language: orNull(a.p_language), endorsed_by_role: trimmed(a.p_role), endorsed_by: me(), endorser_name: orNull(a.p_name), show_endorser_name: a.p_show_name ?? true, note_to_professional: orNull(trimmed(a.p_note).slice(0, 600)), rating: null }); meetingsOnEnd(e);
     D.completion_private = D.completion_private.filter((x) => x.engagement_id !== e.id).concat({ engagement_id: e.id, work_again: a.p_work_again, note: orNull(trimmed(a.p_work_again_note).slice(0, 600)), created_at: now() });
     closeConv(e.need_id, e.user_id, "Contribution completed");
     notify(e.user_id, "completed", `Your endorsement from ${e.scope.organisation ?? "the organisation"} is ready`, e.scope.need_title + (a.p_delivered === "partly" ? ". The organisation marked the work as partly delivered. If that feels unfair, you can ask for a correction or report a concern." : ". Read it and choose whether it appears on your impact CV."), "#workspace");
@@ -818,6 +821,7 @@ const rpcs = {
     if (reason.length < 5) fail("Give a short reason for ending the contribution.");
     if (!own(e.user_id) && e.status === "active" && hoursReadyAt(e)) fail("All the agreed hours are approved, so the work is finished. Complete it and write the endorsement instead. If something is wrong, contact Handova.");
     Object.assign(e, { status: "ended", end_reason: reason.slice(0, 1000), ended_at: now(), ended_by: u });
+    meetingsOnEnd(e);
     closeConv(e.need_id, e.user_id, "Contribution ended");
     const body = `${e.scope.need_title}: ${reason.slice(0, 300)}`;
     notify(e.user_id, "ended", "A contribution was ended", body, "#workspace");
@@ -881,6 +885,78 @@ const rpcs = {
     const live = D.engagements.some((e) => e.need_id === c.need_id && e.user_id === c.user_id && ["active", "completed"].includes(e.status));
     const zoneOf = (u) => D.user_settings.find((r) => r.user_id === u)?.time_zone || null;
     return [{ mine: zoneOf(me()), professional: own(c.user_id) || live ? zoneOf(c.user_id) : null, organisation: D.organisations.find((o) => o.id === needOrg(c.need_id))?.time_zone || null }];
+  },
+  // 20261214120620_meetings
+  propose_meeting: (a) => proposeMeeting(a),
+  reschedule_meeting: (a) => { const [m] = meetingFor(a.p_meeting); return proposeMeeting({ p_conversation: m.conversation_id, p_starts_at: a.p_starts_at, p_duration: a.p_duration, p_entered_tz: a.p_entered_tz, p_link: m.link, p_note: m.note, p_replaces: m.id }); },
+  respond_meeting: (a) => {
+    const [m, side] = meetingFor(a.p_meeting), u = me();
+    if (m.status !== "proposed") fail("This proposal has already been answered or replaced.");
+    if (side === m.proposed_side) fail("The other side answers this proposal. You can change it or withdraw it.");
+    if (Date.parse(m.starts_at) <= Date.now()) fail("This time has passed. Suggest another time.");
+    if (!liveEngagement(meetingConv(m))) fail("You can plan calls once you have both signed.");
+    meetingRate(u);
+    if (a.p_answer === "confirm") {
+      Object.assign(m, { status: "confirmed", responded_by: u, responded_at: now(), updated_at: now() });
+      const old = D.meetings.find((x) => x.id === m.replaces_id && x.status === "confirmed"); if (old) Object.assign(old, { status: "replaced", updated_at: now() });
+      meetingLine(m, "confirmed", "Call confirmed", u);
+      meetingNotify(m, "both", "meeting_confirmed", "Call confirmed: {when} your time");
+    } else if (a.p_answer === "decline") {
+      Object.assign(m, { status: "declined", responded_by: u, responded_at: now(), updated_at: now() });
+      meetingLine(m, "declined", "Proposed time declined", u);
+      meetingNotify(m, m.proposed_side, "meeting_declined", "Proposed time declined: {when} your time");
+    } else fail("Choose confirm or decline.");
+  },
+  cancel_meeting: (a) => {
+    const [m, side] = meetingFor(a.p_meeting), u = me(), was = m.status;
+    if (!["proposed", "confirmed"].includes(m.status) || Date.parse(m.starts_at) <= Date.now()) fail("This call can no longer be cancelled.");
+    if (m.status === "proposed" && side !== m.proposed_side) fail("To answer this proposal, choose “I can't make it”.");
+    meetingRate(u);
+    Object.assign(m, { status: "cancelled", sequence: m.sequence + 1, updated_at: now() });
+    meetingLine(m, "cancelled", was === "proposed" ? "Proposed call withdrawn" : "Call cancelled", u);
+    meetingNotify(m, otherSide(side), "meeting_cancelled", was === "proposed" ? "Proposed call withdrawn: {when} your time" : "Call cancelled: {when} your time");
+  },
+  update_meeting_link: (a) => {
+    const [m, side] = meetingFor(a.p_meeting), u = me(), lnk = trimmed(a.p_link);
+    if (!["proposed", "confirmed"].includes(m.status) || endOf(m) <= Date.now()) fail("This call can no longer be changed.");
+    if (lnk && !callLinkOk(lnk)) fail(LINK_RULE);
+    if (lnk === m.link) return null;
+    meetingRate(u);
+    Object.assign(m, { link: lnk, sequence: m.sequence + (m.status === "confirmed" ? 1 : 0), updated_at: now() });
+    meetingLine(m, "link_changed", "Call link changed", u);
+    meetingNotify(m, otherSide(side), m.status === "confirmed" ? "meeting_updated" : "meeting_link", "Call link changed: {when} your time");
+    return null;
+  },
+  first_call_not_held: (a) => {
+    const u = me(), e = D.engagements.find((x) => x.id === a.p_engagement);
+    if (!e || !(own(e.user_id) || isMember(e.organisation_id))) fail("You are not a party to this contribution.");
+    const m = D.meetings.find((x) => x.id === e.first_call_meeting_id);
+    if (!m || m.status !== "held") fail("This first call wasn't planned on Handova. Write to hello@handova.org if the record is wrong.");
+    if (Date.parse(m.starts_at) < Date.now() - 14 * DAY) fail("It is more than 14 days since this call. Write to hello@handova.org if the record is wrong.");
+    Object.assign(e, { first_call_at: null, first_call_by: null, first_call_written: false, first_call_meeting_id: null });
+    Object.assign(m, { status: "not_held", updated_at: now() });
+    meetingLine(m, "not_held", "The first call didn't happen. Plan another time.", u);
+    return null;
+  },
+  my_upcoming_calls: () => {
+    const u = me(), t = Date.now();
+    return D.meetings.filter((m) => ["proposed", "confirmed"].includes(m.status) && endOf(m) > t && Date.parse(m.starts_at) < t + 30 * DAY).map((m) => {
+      const c = meetingConv(m), side = meetingSide(c); if (!side) return null;
+      const n = D.needs.find((x) => x.id === c.need_id), o = D.organisations.find((x) => x.id === n?.organisation_id), pro = side === "professional";
+      return { id: m.id, conversation_id: c.id, engagement_id: m.engagement_id, need_id: c.need_id, need_title: n?.title || "", other_name: pro ? o?.name || "" : D.profiles.find((p) => p.user_id === c.user_id)?.name || "Professional",
+        my_side: side, proposed_side: m.proposed_side, starts_at: m.starts_at, duration_min: m.duration_min, status: m.status, link: m.link,
+        my_tz: pro ? zoneOf(u) : zoneOf(u) || o?.time_zone || null, other_tz: pro ? o?.time_zone || null : zoneOf(c.user_id), replaces_id: m.replaces_id };
+    }).filter(Boolean).sort((a, b) => a.starts_at.localeCompare(b.starts_at)).slice(0, 50);
+  },
+  admin_first_calls: () => {
+    requireAdmin();
+    const t = Date.now(), d = (x) => String(x).slice(0, 10);
+    return D.engagements.filter((e) => ["active", "completed"].includes(e.status)).map((e) => {
+      const ms = D.meetings.filter((m) => m.engagement_id === e.id);
+      const booked = ms.filter((m) => m.status === "confirmed" && Date.parse(m.starts_at) > t).map((m) => m.starts_at).sort()[0];
+      const signed = [e.org_signed_at, e.talent_signed_at].filter(Boolean).sort().pop() || e.created_at;
+      return { engagement_id: e.id, state: e.first_call_at ? "held" : booked ? "booked" : ms.some((m) => m.status === "proposed") ? "proposed" : "none", on_date: d(e.first_call_at || booked || signed) };
+    });
   },
   my_conversations: () => { const u = me(); D.conversation_reads = D.conversation_reads || []; return D.conversations.filter((c) => visible("conversations", c)).map((c) => {
     const n = D.needs.find((x) => x.id === c.need_id) || {}, o = D.organisations.find((x) => x.id === n.organisation_id) || {}, p = D.profiles.find((x) => x.user_id === c.user_id) || {};
@@ -1068,6 +1144,7 @@ const rpcs = {
     const approved = approvedHours(e), t = now();
     if (approved > 0) Object.assign(e, { status: "completed", completed_at: t, closed_by_handova: t, end_reason: reason, followup_due: null });
     else Object.assign(e, { status: "ended", ended_at: t, ended_by: me(), closed_by_handova: t, end_reason: reason });
+    meetingsOnEnd(e);
     D.conversations.filter((c) => c.need_id === e.need_id && c.user_id === e.user_id && c.status !== "closed").forEach((c) => Object.assign(c, { status: "closed", closed_reason: "Closed by Handova", closed_at: t }));
     notify(e.user_id, "ended", "Handova closed a contribution", e.scope.need_title + (approved > 0 ? `. The ${approved} hours the organisation approved stay on your record, and you can choose to show it on your impact CV.` : ". No hours had been approved, so it was ended."), "#workspace");
     notifyOrg(e.organisation_id, "ended", "Handova closed a contribution", `${e.scope.need_title}: ${reason.slice(0, 300)}`, "#org");
@@ -1291,6 +1368,93 @@ function messageNotify(m, c) {
   else notify(c.user_id, "message", "New message", n.title, "#conversation/" + c.id);
 }
 function postMessage(c, sender, body, kind = "user") { const m = { id: uid(), conversation_id: c.id, sender_id: sender, body, kind, sender_closed_at: null, created_at: now() }; D.messages.push(m); messageNotify(m, c); return m; }
+// ---------- 20261214120620_meetings: calls planned in the conversation ----------
+const CALL_LINK = /^https:\/\/([a-z0-9-]+\.)*(meet\.google\.com|zoom\.us|teams\.microsoft\.com|teams\.live\.com|meet\.jit\.si|whereby\.com)(:[0-9]{1,5})?([/?#][^\s<>"'`]*)?$/i;
+const callLinkOk = (l) => l.length <= 300 && CALL_LINK.test(l);
+const meetingConv = (m) => D.conversations.find((c) => c.id === m.conversation_id);
+const meetingSide = (c) => (!c ? null : own(c.user_id) ? "professional" : isMember(needOrg(c.need_id)) ? "organisation" : null);
+const liveEngagement = (c) => D.engagements.find((e) => e.need_id === c.need_id && e.user_id === c.user_id && e.status === "active");
+const otherSide = (s) => (s === "professional" ? "organisation" : "professional");
+const zoneOf = (u) => D.user_settings.find((r) => r.user_id === u)?.time_zone || null;
+const endOf = (m) => Date.parse(m.starts_at) + m.duration_min * 6e4;
+function meetingWhen(at, tz) {
+  const z = tz && validZone(tz) ? tz : "UTC";
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: z, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(at)).map((x) => [x.type, x.value]));
+  return `${p.weekday} ${p.day} ${p.month}, ${p.hour}:${p.minute}${z === "UTC" ? " UTC" : ""}`;
+}
+function meetingNotify(m, to, kind, title) {
+  const c = meetingConv(m); if (!c) return;
+  const n = D.needs.find((x) => x.id === c.need_id), org = D.organisations.find((o) => o.id === n?.organisation_id);
+  const say = (tz) => title.replace("{when} your time", meetingWhen(m.starts_at, tz) + (tz && validZone(tz) ? " your time" : "")).replace("{when}", meetingWhen(m.starts_at, tz));
+  if (["professional", "both"].includes(to) && c.user_id) notify(c.user_id, kind, say(zoneOf(c.user_id)), n?.title || "", "#conversation/" + c.id, m.id);
+  if (["organisation", "both"].includes(to)) D.organisation_members.filter((x) => x.organisation_id === org?.id).forEach((x) => notify(x.user_id, kind, say(zoneOf(x.user_id) || org?.time_zone), n?.title || "", "#conversation/" + c.id, m.id));
+}
+const meetingLine = (m, event, body, sender) => D.messages.push({ id: uid(), conversation_id: m.conversation_id, sender_id: sender, body, kind: "system", meeting_id: m.id, meeting_event: event, sender_closed_at: null, created_at: now() });
+const meetingRate = (u) => { if (D.messages.filter((x) => x.sender_id === u && x.meeting_id && Date.parse(x.created_at) > Date.now() - DAY).length >= 10) fail("You have made 10 changes to calls in the last 24 hours, the daily limit. Please try again tomorrow."); };
+const LINK_RULE = "Use a call link from Google Meet, Zoom, Microsoft Teams, Jitsi or Whereby, starting with https://";
+function proposeMeeting(a) {
+  const u = me(), c = D.conversations.find((x) => x.id === a.p_conversation), side = meetingSide(c);
+  if (!u || !side) fail("You are not part of this conversation.");
+  suspensionGuard();
+  if (c.status !== "open") fail("This conversation is closed.");
+  const e = liveEngagement(c); if (!e) fail("You can plan calls once you have both signed.");
+  const at = Date.parse(a.p_starts_at), lnk = trimmed(a.p_link), note = trimmed(a.p_note);
+  if (!at || at < Date.now() + 30 * 6e4) fail("Choose a time at least 30 minutes from now.");
+  if (at > Date.now() + 90 * DAY) fail("Choose a time in the next 90 days.");
+  if (![30, 45, 60, 90].includes(Number(a.p_duration))) fail("Choose how long the call is.");
+  if (!validZone(a.p_entered_tz)) fail("Choose a time zone from the list.");
+  if (lnk && !callLinkOk(lnk)) fail(LINK_RULE);
+  if (note.length > 300) fail("Keep the note to 300 characters.");
+  meetingRate(u);
+  let old = null;
+  if (a.p_replaces) {
+    old = D.meetings.find((m) => m.id === a.p_replaces && m.conversation_id === c.id);
+    if (!old || !["proposed", "confirmed"].includes(old.status) || Date.parse(old.starts_at) <= Date.now()) fail("That call can no longer be changed.");
+  }
+  if (D.meetings.filter((m) => m.conversation_id === c.id && m.status === "confirmed" && Date.parse(m.starts_at) > Date.now()).length >= 5) fail("There are already 5 calls planned in this conversation. Cancel one, or wait until some have taken place.");
+  const wasConfirmed = old?.status === "confirmed";
+  D.meetings.filter((m) => m.conversation_id === c.id && m.status === "proposed").forEach((m) => Object.assign(m, { status: "replaced", updated_at: now() }));
+  const start = new Date(at); start.setUTCSeconds(0, 0);
+  const m = { id: uid(), conversation_id: c.id, engagement_id: e.id, proposed_by: u, proposed_side: side, starts_at: start.toISOString(), duration_min: Number(a.p_duration), entered_tz: a.p_entered_tz, link: lnk, note, status: "proposed", replaces_id: a.p_replaces || null, ics_uid: wasConfirmed ? old.ics_uid : uid(), sequence: wasConfirmed ? old.sequence + 1 : 0, responded_by: null, responded_at: null, reminded_24h_at: null, reminded_1h_at: null, created_at: now(), updated_at: now() };
+  D.meetings.push(m);
+  meetingLine(m, "proposed", wasConfirmed ? "Another time suggested for the call" : "Call proposed", u);
+  meetingNotify(m, otherSide(side), "meeting_proposed", wasConfirmed ? "New time suggested for your call: {when} your time" : "Call proposed: {when} your time");
+  return m.id;
+}
+function meetingFor(id) {
+  const m = D.meetings.find((x) => x.id === id), side = m ? meetingSide(meetingConv(m)) : null;
+  if (!me() || !side) fail("This call isn’t available.");
+  return [m, side];
+}
+function meetingsOnEnd(e) {
+  for (const m of D.meetings.filter((x) => x.engagement_id === e.id && ["proposed", "confirmed"].includes(x.status) && Date.parse(x.starts_at) > Date.now())) {
+    const was = m.status;
+    Object.assign(m, { status: "cancelled", sequence: m.sequence + 1, updated_at: now() });
+    meetingLine(m, "cancelled", "Call cancelled because the contribution has finished", null);
+    if (was === "confirmed") meetingNotify(m, "both", "meeting_cancelled", "Call cancelled: {when} your time");
+  }
+}
+// meeting_jobs (every 10 minutes in the database): here, before every read and server function.
+function meetingJobs() {
+  if (!D.meetings?.length) return;
+  const t = Date.now(), H = 36e5;
+  for (const m of D.meetings) {
+    const at = Date.parse(m.starts_at), resp = Date.parse(m.responded_at || "");
+    if (m.status === "confirmed" && !m.reminded_24h_at && at <= t + 24 * H && at > t + 2 * H && resp <= at - 24 * H) { m.reminded_24h_at = now(); meetingNotify(m, "both", "meeting_reminder", "Reminder: call tomorrow, {when} your time"); }
+    if (m.status === "confirmed" && !m.reminded_1h_at && at <= t + H && at > t && resp <= at - H) { m.reminded_1h_at = now(); meetingNotify(m, "both", "meeting_reminder", "Reminder: call in 1 hour, {when} your time"); }
+    if (m.status === "proposed" && at <= t) { Object.assign(m, { status: "expired", updated_at: now() }); meetingLine(m, "expired", "The proposed time passed without an answer", null); meetingNotify(m, m.proposed_side, "meeting_expired", "Your proposed call wasn’t answered in time: {when} your time"); }
+  }
+  for (const m of D.meetings.filter((x) => x.status === "confirmed" && endOf(x) <= t).sort((a, b) => a.starts_at.localeCompare(b.starts_at))) {
+    Object.assign(m, { status: "held", updated_at: now() });
+    const e = D.engagements.find((x) => x.id === m.engagement_id);
+    if (e && e.status === "active" && !e.first_call_at) {
+      Object.assign(e, { first_call_at: m.starts_at, first_call_by: null, first_call_written: false, first_call_meeting_id: m.id });
+      meetingLine(m, "held", "Your first call is marked as held. If it didn't happen, either of you can say so on the agreement page within 14 days. Write here what you agreed, so you both have the same record.", null);
+    }
+  }
+  save();
+}
+
 // kickoff_message (20261018000600): Handova's suggested first-call agenda, posted when both have signed.
 function kickoffMessage(e) {
   const c = conversationFor(e.need_id, e.user_id), org = e.scope?.organisation ?? "the organisation";
@@ -1407,7 +1571,7 @@ export function createClient() {
       getPublicUrl(path) { return { data: { publicUrl: localStorage.getItem(`ia-mock-file:${bucket}/${path}`) || "" } }; },
       async remove(paths) { paths.forEach((p) => localStorage.removeItem(`ia-mock-file:${bucket}/${p}`)); return { data: [], error: null }; },
     }) },
-    rpc: (fn, args = {}) => ({ then(res, rej) { return Promise.resolve().then(() => { try { D = load(); if (!Object.hasOwn(rpcs, fn)) fail(`Could not find the function public.${fn} in the schema cache`, "PGRST202"); const data = rpcs[fn](args); save(); return { data: data ?? null, error: null }; } catch (e) { return { data: null, error: { message: e.message, code: e.code } }; } }).then(res, rej); } }),
+    rpc: (fn, args = {}) => ({ then(res, rej) { return Promise.resolve().then(() => { try { D = load(); meetingJobs(); if (!Object.hasOwn(rpcs, fn)) fail(`Could not find the function public.${fn} in the schema cache`, "PGRST202"); const data = rpcs[fn](args); save(); return { data: data ?? null, error: null }; } catch (e) { return { data: null, error: { message: e.message, code: e.code } }; } }).then(res, rej); } }),
   };
 }
 window.__iaMockEmit = (event) => emit(event);
