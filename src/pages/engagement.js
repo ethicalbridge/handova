@@ -111,7 +111,7 @@ function dayLabel(d) {
   return x.toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short", ...(x.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
 }
 const timeOf = (d) => new Date(d).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
-function chatHtml(msgs, c, orgName, personName) {
+export function chatHtml(msgs, c, orgName, personName) {
   if (!msgs.length) return `<div class="chat-empty">${icon("chat", 28, "#0f6f63")}<strong>Start the conversation</strong><span class="small muted">Say hello, and suggest a time for a short first call.</span></div>`;
   let last = "", prevSender = "";
   return msgs.map((m) => {
