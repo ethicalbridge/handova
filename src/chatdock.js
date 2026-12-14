@@ -22,9 +22,9 @@ function el() {
   if (dock) return dock;
   dock = document.createElement("div");
   dock.id = "chat-dock";
-  dock.innerHTML = `<button type="button" class="cd-button" aria-expanded="false" aria-controls="cd-panel"><span class="cd-icon">${icon("chat", 26)}</span><span class="visually-hidden">Messages</span><span class="cd-badge" hidden></span></button>
+  dock.innerHTML = `<button type="button" class="cd-button" aria-expanded="false" aria-controls="cd-panel"><span class="cd-icon">${icon("chat", 22)}</span><span class="cd-label" aria-hidden="true">Messages</span><span class="visually-hidden">Messages</span><span class="cd-badge" hidden></span></button>
     <section class="cd-panel" id="cd-panel" role="dialog" aria-label="Messages" hidden>
-      <header class="cd-head"><h2>Messages</h2><button type="button" class="cd-close" aria-label="Close">${icon("x", 20)}</button></header>
+      <header class="cd-head"><div><h2>Messages</h2><p class="cd-sub">Your conversations with organisations and professionals</p></div><button type="button" class="cd-close" aria-label="Close">${icon("x", 20)}</button></header>
       <div class="cd-list" role="list"></div>
     </section>`;
   document.body.appendChild(dock);
