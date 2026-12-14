@@ -12,10 +12,14 @@ import * as uni from "./pages/universities.js";
 // Account, workspace, agreement and admin code is downloaded only when a page or action needs it (esbuild puts each
 // in its own chunk). acc.fn(...) and friends work as before, but always return a promise.
 // If a new version was published while this tab was open, the old chunks are gone: reload once to get the new ones.
+// A plain reload can bring back the old app.js from the browser cache (14 Dec 2026: the admin pages stayed broken for
+// minutes after an update), so the reload asks for a fresh address the cache has never seen. The marker is removed on load.
+const freshLoad = () => location.replace(location.pathname + "?fresh=" + Date.now() + location.hash);
+const staleChunk = (err) => /dynamically imported module|Importing a module script failed|error loading dynamically imported/i.test(String(err?.message || err || ""));
 function chunkFailed(err) {
   let last = 0;
   try { last = Number(sessionStorage.getItem("hv-chunk-reload") || 0); sessionStorage.setItem("hv-chunk-reload", String(Date.now())); } catch {}
-  if (Date.now() - last > 60000) location.reload();
+  if (Date.now() - last > 60000) freshLoad();
   throw err;
 }
 function lazy(load) {
@@ -143,7 +147,9 @@ async function renderPage() {
     if (v !== version) return;
     console.error(err);
     reportError(err);
-    main.innerHTML = `<div class="wrap page-head" style="padding-bottom:120px"><span class="eyebrow">Something went wrong</span><h1>We couldn’t load this page</h1><p class="lead">${e(errorMessage(err))}</p><div class="row"><button class="btn" type="button" data-action="reload">Try again</button><a class="btn secondary" href="#home">Go home</a></div></div>`;
+    // Without this, an error on the very first page of a visit stayed hidden behind the static home markup rule.
+    delete main.dataset.staticHome;
+    main.innerHTML = `<div class="wrap page-head" style="padding-bottom:120px"><span class="eyebrow">Something went wrong</span><h1>We couldn’t load this page</h1><p class="lead">${staleChunk(err) ? e(t("Handova was just updated. Reload to get the new version.")) : e(errorMessage(err))}</p><div class="row"><button class="btn" type="button" data-action="${staleChunk(err) ? "fresh-reload" : "reload"}">${staleChunk(err) ? e(t("Reload")) : "Try again"}</button><a class="btn secondary" href="#home">Go home</a></div></div>`;
     document.title = "Something went wrong · Handova";
   } finally {
     main.removeAttribute("aria-busy");
@@ -159,6 +165,7 @@ const rpc = async (fn, args, message, next) => { await result(db.rpc(fn, args));
 const REASON = (hint) => `<label class="field" for="f-reason">Reason<textarea id="f-reason" name="reason" required minlength="5" maxlength="1000"></textarea><span class="hint">${hint}</span></label>`;
 const actions = {
   reload: () => render(),
+  "fresh-reload": () => freshLoad(),
   "set-lang": (el) => setLang(el.dataset.id),
   "scroll-to": (el) => { el.closest("details.toc-m")?.removeAttribute("open"); jumpTo(el.dataset.id); },
   close: () => closeDialog(),
@@ -390,6 +397,7 @@ if (document.documentElement.classList.contains("hv-framed")) await new Promise(
 // A link can choose the language: ?lang=es|pt|fr|en, before or after the #. It is remembered like the language menu.
 const lang = initialLang();
 stripLangParam();
+if (/[?&]fresh=/.test(location.search)) try { history.replaceState(null, "", location.pathname + location.search.replace(/[?&]fresh=\d+/, "").replace(/^&/, "?") + location.hash); } catch {}
 await loadLang(lang);
 startTranslating();
 document.documentElement.classList.remove("i18n-wait");
