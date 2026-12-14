@@ -184,7 +184,7 @@ const actions = {
   // The address to share is built by the page (M17); never the visitor's own query string.
   "copy-link": async (el) => { const url = el.dataset.url || location.origin + location.pathname + location.hash.split("?")[0]; try { await navigator.clipboard.writeText(url); toast(el.dataset.copied || "Link copied."); } catch { prompt("Copy this link", url); } },
   print: () => window.print(),
-  "goto-focus": (el) => { try { sessionStorage.setItem("hv-focus", el.dataset.target); } catch {} if (el.dataset.href && location.hash !== el.dataset.href) go(el.dataset.href); else { const t = document.getElementById(el.dataset.target); t?.scrollIntoView({ block: "center" }); t?.focus?.({ preventScroll: true }); } },
+  "goto-focus": (el) => { try { sessionStorage.setItem("hv-focus", el.dataset.target); } catch {} if (el.dataset.href && location.hash !== el.dataset.href) go(el.dataset.href); else { const t = document.getElementById(el.dataset.target); if (t?.tagName === "DETAILS") t.open = true; t?.scrollIntoView({ block: "center" }); t?.focus?.({ preventScroll: true }); } },
   apply: (el) => pub.applyDialog(el.dataset.id),
   "save-need": async (el) => {
     if (!state.user) return go("#signin");
@@ -252,7 +252,7 @@ const actions = {
   // The main way to put a finished contribution on the impact CV (the tick box stays for removing it again).
   "pf-back": (el) => acc.profileStep(el.closest("form"), 1),
   "cv-publish": async (el) => { try { await result(db.rpc("set_contribution_visibility", { p_id: el.dataset.id, p_public: true })); toast("Added to your impact CV."); render(); } catch (err) { toast(errorMessage(err)); } },
-  "toggle-public": async (el) => { try { await result(db.rpc("set_contribution_visibility", { p_id: el.dataset.id, p_public: el.checked })); toast(el.checked ? "Added to your impact CV." : "Removed from your impact CV."); } catch (err) { el.checked = !el.checked; toast(errorMessage(err)); } },
+  "toggle-public": async (el) => { try { await result(db.rpc("set_contribution_visibility", { p_id: el.dataset.id, p_public: el.checked })); toast(el.checked ? "Added to your impact CV." : "Removed from your impact CV."); const pl = el.closest("details.jw-fin")?.querySelector(".jw-fin-sum .pill"); if (pl) { pl.textContent = t(el.checked ? "On my impact CV" : "Not on my impact CV"); pl.classList.toggle("grey", !el.checked); } } catch (err) { el.checked = !el.checked; toast(errorMessage(err)); } },
   "switch-org": (el) => { sessionStorage.setItem("ia-org", el.value); render(); },
   "switch-role": async (el) => { await db.auth.updateUser({ data: { role: el.dataset.id } }); await loadSession(); render(); },
   "read-one": async (el) => { if (el.dataset.review || !el.classList.contains("unread")) return; await db.from("notifications").update({ read_at: new Date().toISOString() }).eq("id", el.dataset.id); state.unread = Math.max(0, state.unread - 1); },
