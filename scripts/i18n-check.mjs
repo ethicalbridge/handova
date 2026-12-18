@@ -32,7 +32,7 @@ const SAME = new Set(["Handova", "Ethical Bridge", "Ethical Bridge LLC", "Didit"
   "Julieta Castiñeira de Dios", "Water for Tomorrow", "Bahasa Indonesia", "English", "Español", "Português", "Français", "Wyoming", "Escape", "Enter", "Tab", "ArrowDown", "ArrowUp",
   "ArrowLeft", "ArrowRight", "Home", "End", "Backspace", "Delete", "Esc", "Ctrl", "Meta", "Shift", "Alt", "Spacebar"]);
 // Text in src/ that is never shown in the interface (sent to other services).
-const NOT_UI = new Set(["btn secondary sm", "Script error.", "Handova admin {…}", "Handova contribution: {…}"]);
+const NOT_UI = new Set(["btn secondary sm", "Script error.", "Handova admin {…}", "Handova contribution: {…}", "Handova contribution:"]);
 const IGNORE_RE = [/^[^A-Za-z]*$/, /^https?:\/\//, /@[\w-]+\.\w/, /^[\w.-]+\.(org|com|net|test|js|css|json|html|pdf|svg|png|jpg|webp|mp4|vtt)\b/i, /^UTC[+−-]?\d/, /^[A-Z0-9_]+$/, /^#/, /(^|[\s,])\.[a-z][\w-]*[\s,]/];
 
 const walk = (dir) => readdirSync(dir).flatMap((f) => { const p = join(dir, f); return statSync(p).isDirectory() ? walk(p) : p.endsWith(".js") ? [p] : []; });
