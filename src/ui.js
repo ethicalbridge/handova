@@ -529,8 +529,10 @@ export function talentCard(p) {
 export function contributionCard(c, { example = false, owner = false, cvUrl = "" } = {}) {
   // The owner can add a reviewed contribution to LinkedIn (Licences & certifications), linking back to their impact CV.
   const d = c.completed ? new Date(c.completed) : null;
+  // The name says who it was for and where (18 Dec 2026), e.g. "Handova contribution: Risk Assessment Tool for
+  // Yayasan Alam Sehat Lestari (ASRI), Indonesia"; the need title is shortened so the whole name stays within 120 characters.
   // organizationId links the entry to the Ethical Bridge LinkedIn page, so its logo shows (18 Dec 2026).
-  const linkedin = owner && cvUrl && c.live && !c.pending && d && !isNaN(d) ? "https://www.linkedin.com/profile/add?" + new URLSearchParams({ startTask: "CERTIFICATION_NAME", name: `Handova contribution: ${c.need_title || ""}`.slice(0, 120), organizationId: "113243980", issueYear: String(d.getFullYear()), issueMonth: String(d.getMonth() + 1), certUrl: cvUrl }) : "";
+  const linkedin = owner && cvUrl && c.live && !c.pending && d && !isNaN(d) ? "https://www.linkedin.com/profile/add?" + new URLSearchParams({ startTask: "CERTIFICATION_NAME", name: linkedinName(c), organizationId: "113243980", issueYear: String(d.getFullYear()), issueMonth: String(d.getMonth() + 1), certUrl: cvUrl }) : "";
   const when = c.period || (c.completed ? date(c.completed, { month: "short", year: "numeric" }) : "");
   const hasHours = c.hours !== undefined && c.hours !== null;
   const url = safeURL(c.org_url);
@@ -651,3 +653,10 @@ export function footer(cfg) {
 }
 
 export const safeLink = (url, label) => (safeURL(url) ? `<a href="${e(safeURL(url))}" target="_blank" rel="noopener noreferrer">${e(label)} <span class="visually-hidden">(opens in a new tab)</span></a>` : "");
+
+function linkedinName(c) {
+  const org = (c.organisation || "").trim(), country = (c.organisation_country || "").trim();
+  const head = "Handova contribution: ", tail = `${org ? ` for ${org}` : ""}${country ? `, ${country}` : ""}`;
+  const title = (c.need_title || "").trim(), room = Math.max(24, 120 - head.length - tail.length);
+  return head + (title.length > room ? title.slice(0, room - 1).trimEnd() + "…" : title) + tail;
+}
