@@ -529,7 +529,8 @@ export function talentCard(p) {
 export function contributionCard(c, { example = false, owner = false, cvUrl = "" } = {}) {
   // The owner can add a reviewed contribution to LinkedIn (Licences & certifications), linking back to their impact CV.
   const d = c.completed ? new Date(c.completed) : null;
-  const linkedin = owner && cvUrl && c.live && !c.pending && d && !isNaN(d) ? "https://www.linkedin.com/profile/add?" + new URLSearchParams({ startTask: "CERTIFICATION_NAME", name: `Handova contribution: ${c.need_title || ""}`.slice(0, 120), organizationName: "Handova", issueYear: String(d.getFullYear()), issueMonth: String(d.getMonth() + 1), certUrl: cvUrl }) : "";
+  // organizationId links the entry to the Ethical Bridge LinkedIn page, so its logo shows (18 Dec 2026).
+  const linkedin = owner && cvUrl && c.live && !c.pending && d && !isNaN(d) ? "https://www.linkedin.com/profile/add?" + new URLSearchParams({ startTask: "CERTIFICATION_NAME", name: `Handova contribution: ${c.need_title || ""}`.slice(0, 120), organizationId: "113243980", issueYear: String(d.getFullYear()), issueMonth: String(d.getMonth() + 1), certUrl: cvUrl }) : "";
   const when = c.period || (c.completed ? date(c.completed, { month: "short", year: "numeric" }) : "");
   const hasHours = c.hours !== undefined && c.hours !== null;
   const url = safeURL(c.org_url);
