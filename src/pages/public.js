@@ -40,13 +40,14 @@ export function homeHero() {
         <a class="eb-badge" href="https://ethicalbridge.org/" target="_blank" rel="noopener"><span class="eb-dot" aria-hidden="true"></span><span>An initiative of</span> <strong>Ethical Bridge</strong>${icon("arrow", 15)}<span class="visually-hidden">(opens in a new tab)</span></a>
         ${eyebrow("Free, remote skills-based volunteering")}
         <h1>Skills handed over. <span>Capability that stays.</span></h1>
+        <p class="hv-for"><span>Your way into ethical work:</span> <a href="/students/">students, graduates and career changers</a></p>
         <div class="hero-quick"><a class="btn light sm" href="#join?role=organisation">Post a need</a><a class="btn ghost-light sm" href="#join?role=professional">Offer your skills</a>${watchLink()}</div>
       </div>
       <div class="stack hv-copy" style="--gap:24px">
         <p class="lead">Skilled professionals and students volunteer a few focused hours a month, remotely. Locally led organisations get real work done and keep the skills: the team keeps the capability, and the professional keeps a reviewed record on their impact CV.</p>
         <div class="doors">
           <a class="door light" href="#join?role=organisation"><span class="door-icon">${icon("home", 24, "#0f6f63")}</span><span class="door-title">I’m an organisation</span><p>Publish a need and find skilled help, free. For non-profit organisations in the Ethical Bridge directory.</p><span class="door-cta">Post a need ${icon("arrow", 18)}</span></a>
-          <a class="door ghost" href="#join?role=professional"><span class="door-icon">${icon("user", 24, "#fffdf8")}</span><span class="door-title">I’m a professional or student</span><p>Volunteer your skills, find your way into the ethical sector and build a reviewed impact CV. Students and recent graduates are welcome.</p><span class="door-cta">Offer your skills ${icon("arrow", 18)}</span></a>
+          <a class="door ghost" href="/students/"><span class="door-icon">${icon("user", 24, "#fffdf8")}</span><span class="door-title">I’m a student, graduate or professional</span><p>Get real experience with an ethical organisation, remotely and free, and leave with a reviewed record on your impact CV. Career changers welcome.</p><span class="door-cta">Start your ethical career ${icon("arrow", 18)}</span></a>
         </div>
         <p class="hero-watch">${watchLink()}</p>
         <dl class="hv-facts">
@@ -107,7 +108,6 @@ const MS_BOXES = [
   ["ochre", "Why it matters", "Experience in the ethical sector shouldn’t depend on who can afford a flight or an unpaid internship. Handova connects skilled people with locally led organisations, remotely and free, so the skills stay where they are needed and everyone who gives them builds a record that counts."],
   ["clay", "Open to everyone", "Most people never get international or non-profit experience, and those who do are mostly the ones who can pay for it. Handova is free, done from home, from 4 hours a month, and fits around classes, paid work and caring."],
   ["mint", "Low-carbon by design", "Work with a team in Indonesia, Kenya or Peru without a long-haul flight. The experience crosses borders; the emissions don’t."],
-  ["sand", "A way in, at any stage", "Students, young people starting out and people changing careers do real work for a real organisation, and leave with a reviewed record on their impact CV: proof an employer can check."],
 ];
 // Why now (University Outreach Strategy, 9 Nov 2026): AI and the first step into work. Figures as cited there.
 export const MS_STATS = [
@@ -116,11 +116,23 @@ export const MS_STATS = [
   ["67 million", "young people unemployed in 2025, a youth unemployment rate of 12.4%", "ILO, 2026"],
   ["27.5% vs 15.4%", "of working-age people use generative AI in wealthier economies, against developing economies, and the gap is widening", "Microsoft AI Economy Institute, 2026"],
 ];
+// Who Handova helps into work (19 Dec 2026, career review): four short doors to the /students/ guide.
+const CAREER_BOXES = [
+  ["ochre", "Students", "Put your studies to work for a real organisation, around your classes. Places open in phases from January 2027."],
+  ["clay", "Recent graduates", "Get the recent, checkable experience that entry-level jobs ask for."],
+  ["mint", "Career changers", "Show recruiters you can use your skills in the non-profit sector, with a local team."],
+  ["sand", "Returning to work", "Fill a gap on your CV with focused work that fits around caring or other commitments."],
+];
 export function home() {
   const trust = [["gift", "Free for everyone", "No fees for organisations, professionals or students."], ["eye", "Approved before going public", "Every organisation and profile is reviewed first."], ["pen", "Agreed before work", "Both sides sign the scope before anything starts."], ["shield", "Reviewed, not claimed", "Hours and outcomes come from the organisation."]];
   const rest = `
   <div class="wrap">
     <div class="trust-strip hv-lift">${trust.map(([ic, t, d]) => `<div><span class="icon-tile">${icon(ic, 22, "#0f6f63")}</span><div><strong>${t}</strong><p class="small muted">${d}</p></div></div>`).join("")}</div>
+    <section class="stack home-sec hv-career" style="--gap:28px" aria-labelledby="hv-career-title">
+      <div class="hv-head" data-reveal><div class="stack">${eyebrow("Build your ethical career")}<h2 id="hv-career-title">Real experience for your first, or next, ethical job.</h2></div><p class="lead">Every job in the sector asks for experience. Do one real piece of work for a locally led organisation, remotely, and leave with an endorsement an employer can check, a portfolio piece and international experience, with no flight needed.</p></div>
+      <div class="ms-boxes" data-reveal>${CAREER_BOXES.map(([cls, h, p]) => `<article class="ms-box ${cls}"><h3>${h}</h3><p>${p}</p></article>`).join("")}</div>
+      <p class="hv-career-go" data-reveal><a class="btn" href="/students/">Read the guide for students and career changers ${icon("arrow", 18)}</a> <a class="btn secondary" href="#join?role=student">Join the student waiting list</a></p>
+    </section>
     <section class="stack hv-video home-sec" id="hv-demo" style="--gap:28px;scroll-margin-top:96px">
       <div class="stack" data-reveal>${eyebrow("See it in under two minutes")}<h2>From a need to a handover.</h2></div>
       ${demoVideo()}
@@ -135,7 +147,7 @@ export function home() {
       <div class="ms-open stack" style="--gap:22px" data-reveal>
         <h2 class="ms-title">Ethical work, open to <span class="ms-hl">everyone.</span></h2>
         <div class="ms-message"><span class="eyebrow">Our promise</span><p>Build real experience with a real organisation, from wherever you are. Free, flexible, and no flight needed.</p></div>
-        <div class="ms-boxes">${MS_BOXES.map(([cls, h, p]) => `<article class="ms-box ${cls}"><h3>${h}</h3><p>${p}</p></article>`).join("")}</div>
+        <div class="ms-boxes ms-boxes--3">${MS_BOXES.map(([cls, h, p]) => `<article class="ms-box ${cls}"><h3>${h}</h3><p>${p}</p></article>`).join("")}</div>
         <section class="ms-why" aria-labelledby="ms-why-title">
           <div class="ms-why-head"><span class="eyebrow">Why now</span><h3 id="ms-why-title">A first step into work in the age of AI.</h3>
             <p><span>AI is taking over the tasks that used to give graduates their first job: research, drafting, data entry and admin. Employers hire fewer juniors, so young people struggle to get the experience every job asks for.</span> <span>In developing countries, young people also have the least access to AI tools and training.</span> <span>Handova gives students and people starting out real, verified experience with ethical organisations, so they can enter the job market while contributing to something that matters.</span></p></div>
@@ -156,7 +168,7 @@ export function home() {
       <div class="hv-cta-mark" aria-hidden="true">${mark(220, true, "draw")}</div>
     </div>
   </section>`;
-  return { title: "Skills handed over. Capability that stays.", description: "Local organisations publish the help they need. Skilled professionals and students give a few focused hours. Free for everyone.", html: homeHero() + rest, rest, after: liveStage };
+  return { title: "Free remote skills-based volunteering with local NGOs", description: "Gain real non-profit experience from anywhere. Students, graduates, career changers and professionals give a few focused hours, remotely, to locally led NGOs and earn a reviewed record on their impact CV. Free.", html: homeHero() + rest, rest, after: liveStage };
 }
 
 // The hero cards show real people, needs and handovers (18 Nov 2026), picked at random on every visit: an approved
@@ -189,7 +201,7 @@ async function liveStage() {
 }
 
 // What one entry on an impact CV looks like. Invented and labelled "Example", like the other samples.
-function exampleCvCard() {
+export function exampleCvCard() {
   const n = exampleNeeds[0], org = n.organisation || {};
   return `<figure class="ex-cv" aria-label="Example of an impact CV entry">
     <div class="ex-cv-top"><span class="ex-cv-cap">Impact CV entry</span>${exampleBadge()}</div>

@@ -11,7 +11,7 @@ http
       );
       const file = path.resolve(
         root,
-        "." + (pathname === "/" ? "/index.html" : pathname),
+        "." + (pathname.endsWith("/") ? pathname + "index.html" : pathname),
       );
       if (!file.startsWith(root + path.sep)) throw Error();
       const body = await readFile(file);

@@ -10,6 +10,7 @@ import * as mt from "./meetings.js";
 import * as pub from "./pages/public.js";
 import * as legal from "./pages/legal.js";
 import * as uni from "./pages/universities.js";
+import * as stu from "./pages/students.js";
 
 // Account, workspace, agreement and admin code is downloaded only when a page or action needs it (esbuild puts each
 // in its own chunk). acc.fn(...) and friends work as before, but always return a promise.
@@ -48,7 +49,9 @@ const LEGACY = { guide: "how", safeguarding: "safety", organisation: "org", hour
 const ACTIVE = { about: "#about", needs: "#needs", need: "#needs", talent: "#talent", profile: "#talent", how: "#how", organisations: "#how", professionals: "#how" };
 
 function parse() {
-  let raw = decodeURIComponent(location.hash.slice(1) || "home");
+  // A real page with its own address (/students/) opens its route when there is no #route in the address.
+  const pathRoute = /^\/students(\/(index\.html)?)?$/.test(location.pathname) ? "students" : "home";
+  let raw = decodeURIComponent(location.hash.slice(1) || pathRoute);
   if (/^error=|^error_code=|[&]error_code=/.test(raw)) raw = "email-confirmed?" + raw;
   const [path, query = ""] = raw.split("?");
   const parts = path.split("/").filter(Boolean);
@@ -93,6 +96,7 @@ async function page(r) {
     case "report": return legal.report();
     case "contact": return legal.contact();
     case "universities": return uni.universities();
+    case "students": return stu.students();
     case "policies": return r.a ? legal.policy(r.a) : legal.policies();
     case "agreements": return legal.agreements(r.a);
     default: return pub.notFound();
@@ -121,7 +125,7 @@ async function renderPage() {
   const headerFor = r.name === "organisations" && r.a ? "#needs" : (r.name === "about" && r.a === "faq") || ["safety", "report"].includes(r.name) ? "#about/faq" : r.name === "contact" ? "#contact" : r.name === "policies" ? "#about" : ACTIVE[r.name];
   $("#site-header").innerHTML = header(headerFor);
   const main = $("#main");
-  const staticHome = r.name === "home" && main.dataset.staticHome === "1";
+  const staticHome = main.dataset.staticHome === "1" && r.name === (main.dataset.staticRoute || "home");
   if (!staticHome) main.setAttribute("aria-busy", "true");
   try {
     const out = await page(r);

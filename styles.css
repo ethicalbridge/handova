@@ -2674,3 +2674,54 @@ button.cal-day:hover { border-color: var(--teal); }
   .cal-list { padding: 2px 12px; }
   .cal-row { grid-template-columns: 44px minmax(0, 1fr); gap: 10px; }
 }
+
+/* ---------- Career path (19 Dec 2026): home hero line, home career section and the /students/ page ---------- */
+.hv-for { margin: -4px 0 0; color: var(--on-deep); font-size: 1.02rem; }
+.hv-for a { color: #f0c27a; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.hv-for a:hover { color: var(--paper); }
+.ms-boxes--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.hv-career-go { display: flex; flex-wrap: wrap; gap: 12px; margin: 0; }
+.st-hero { position: relative; overflow: hidden; background: radial-gradient(120% 90% at 85% 10%, #1b5650 0%, var(--deep) 55%, #0d302d 100%); color: var(--paper); padding: clamp(48px, 7vw, 96px) 0 clamp(56px, 7vw, 96px); }
+.st-hero-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.75fr); gap: 32px 56px; align-items: center; }
+.st-hero h1 { font-size: clamp(2.3rem, 4vw, 3.6rem); line-height: 1.06; letter-spacing: -0.02em; color: var(--paper); max-width: 16ch; }
+.st-hero .eyebrow { color: var(--on-deep-quiet); }
+.st-hero .lead { color: var(--on-deep); max-width: 620px; }
+.st-hero .small.muted { color: var(--on-deep-quiet); }
+.st-hero .small a { color: #f0c27a; font-weight: 700; }
+.st-hero .btn.secondary { background: transparent; color: var(--paper); border-color: rgba(255, 253, 248, 0.5); }
+.st-hero .btn.secondary:hover { background: rgba(255, 253, 248, 0.1); }
+.st-hero :focus-visible { outline-color: #f0c27a; }
+.st-tags .tag { background: rgba(255, 253, 248, 0.12); color: var(--paper); }
+.st-hero-cv .ex-cv { margin: 0 auto; }
+.st-sec { margin-top: var(--section-gap); }
+.st-aud { align-content: stretch; grid-template-rows: auto 1fr auto auto; }
+.st-aud h3 { font: 500 1.5rem/1.15 var(--serif); margin: 0; }
+.st-aud p { margin: 0; }
+.st-note { color: var(--ochre-ink); font-weight: 600; }
+.st-go { font-weight: 700; color: var(--deep); display: inline-flex; gap: 6px; align-items: center; }
+.st-gains { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.st-gains li { display: flex; gap: 16px; padding: 22px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); }
+.st-gains strong, .st-tips strong { display: block; margin-bottom: 4px; }
+.st-gains p, .st-tips p { margin: 0; }
+.st-example { align-items: stretch; }
+.st-ex { margin: 0; padding: 24px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); display: grid; gap: 12px; align-content: start; }
+.st-ex .serif { font: 500 1.15rem/1.45 var(--serif); margin: 0; }
+.st-star { margin: 0; display: grid; gap: 10px; }
+.st-star div { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 12px; }
+.st-star dt { font-weight: 700; color: var(--teal); }
+.st-star dd { margin: 0; color: var(--muted); }
+.st-tips { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.st-tips li { display: flex; flex-direction: column; gap: 10px; padding: 20px; border-radius: var(--radius); background: var(--mint-2); }
+.st-why { margin-top: var(--section-gap); }
+.st-honest { margin-top: var(--section-gap); align-items: start; }
+.st-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.st-list li { display: flex; gap: 12px; align-items: flex-start; font-size: 1.05rem; }
+.st-list svg { flex: 0 0 auto; margin-top: 3px; }
+.st-link { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 22px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); color: var(--ink); text-decoration: none; }
+.st-link:hover { border-color: var(--teal); background: var(--mint-2); }
+.st-link strong { display: block; }
+.st-link .small { display: block; margin-top: 2px; }
+@media (max-width: 1100px) { .st-tips { grid-template-columns: repeat(2, minmax(0, 1fr)); } .st-gains { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 960px) { .st-hero-grid { grid-template-columns: minmax(0, 1fr); } .ms-boxes--3 { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) { .st-tips, .st-gains { grid-template-columns: minmax(0, 1fr); } .st-star div { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
+.st-why .ms-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 760px; } @media (max-width: 640px) { .st-why .ms-stats { grid-template-columns: minmax(0, 1fr); } }

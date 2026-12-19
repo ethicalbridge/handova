@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, cp, readFile, writeFile, rm, symlink } from "node:fs/promises";
 import { resolve } from "node:path";
 import { home } from "../src/pages/public.js";
+import { students, STUDENT_FAQ } from "../src/pages/students.js";
 import { header, footer } from "../src/ui.js";
 import { config } from "../src/config.js";
 // esbuild names chunks with a hash that includes source paths relative to this folder, so the source tree is reached
@@ -76,6 +77,33 @@ indexHtml = indexHtml.replace(/script-src 'self'( 'sha256-[^']+')*/, `script-src
 
 if (!process.env.OUT) await writeFile("index.html", indexHtml);
 await writeFile(`${out}/index.html`, indexHtml);
+
+// /students/ (19 Dec 2026): a real page search engines can read in full, for students, graduates and career changers.
+// Same shell as index.html (scripts, styles, consent, CSP); <base href="/"> keeps every relative path pointing at the root,
+// and the app opens the "students" route there because the address has no #route (see parse() in src/app.js).
+{
+  const page = students(), url = "https://handova.org/students/", esc = (x) => x.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+  const strip = (x) => x.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&");
+  const faq = { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: STUDENT_FAQ.map(([q, a]) => ({ "@type": "Question", name: strip(q), acceptedAnswer: { "@type": "Answer", text: strip(a) } })) };
+  const crumbs = { "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "Handova", item: "https://handova.org/" }, { "@type": "ListItem", position: 2, name: "For students and career changers", item: url }] };
+  const title = `${page.title} · Handova`;
+  let s = indexHtml
+    .replace(/<meta charset="utf-8" \/>/, (m) => `${m}\n    <base href="/" />`)
+    .replace(/<title>[\s\S]*?<\/title>/, `<title>${esc(title)}</title>`)
+    .replace(/(<meta name="description" content=")[^"]*"/, `$1${esc(page.description)}"`)
+    .replace(/(<meta property="og:title" content=")[^"]*"/, `$1${esc(title)}"`)
+    .replace(/(<meta property="og:description" content=")[^"]*"/, `$1${esc(page.description)}"`)
+    .replace(/(<link rel="canonical" href=")[^"]*"/, `$1${url}"`)
+    .replace(/(<meta property="og:url" content=")[^"]*"/, `$1${url}"`)
+    .replace(/(<script type="application\/ld\+json">[\s\S]*?<\/script>)/, (m) => `${m}\n    <script type="application/ld+json">${JSON.stringify(faq)}</script>\n    <script type="application/ld+json">${JSON.stringify(crumbs)}</script>`)
+    .replace(/<main id="main" tabindex="-1" data-static-home="1">/, '<main id="main" tabindex="-1" data-static-home="1" data-static-route="students">')
+    .replace(/<!-- static-home:start -->[\s\S]*?<!-- static-home:end -->/, `<!-- static-home:start -->\n${page.html}\n<!-- static-home:end -->`);
+  if (!s.includes('<base href="/" />') || !s.includes('data-static-route="students"') || !s.includes('"FAQPage"')) throw Error("students/index.html: the page shell did not match index.html");
+  await mkdir("students", { recursive: true });
+  if (!process.env.OUT) await writeFile("students/index.html", s);
+  await mkdir(`${out}/students`, { recursive: true });
+  await writeFile(`${out}/students/index.html`, s);
+}
 for (const f of ["styles.css", "favicon.svg", "og-image.png", "apple-touch-icon.png", "404.html", "robots.txt", "sitemap.xml", "CNAME"]) await cp(f, `${out}/${f}`);
 for (const d of ["fonts", "assets", "i18n", "universities"]) await cp(d, `${out}/${d}`, { recursive: true });
 if (!process.env.OUT) {
