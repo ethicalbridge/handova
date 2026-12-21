@@ -136,7 +136,7 @@ function questionnaire() {
       [{ b: "Two kinds of marking. " }, "Yellow is for you and disappears before sending. The green answer column and ", { i: "[Please add]" }, " stay: they show the organisation what you already know and what is missing."],
     ]),
     ...band({ eyebrow: "Questionnaire and documents", title: [F("Organisation"), ": "], accent: [F("short topic, e.g. your funding picture")], subtitle: [F("Need title"), " · Handova"], metaRows: [["For", [F("Name, team")]], ["From", [F("Your name")]], ["Please return by", [N("Give them at least two or three working days, and say how to return it (the agreed channel). Copy anyone they asked you to copy.", F("Day, date")), ", ", F("by email or the agreed channel")]]] }),
-    P(["Thank you for our call ", F("today / on date"), ". Your answers will shape the work, so the more complete they are, the better the result will be."]),
+    P(["Thank you for our call ", F("today / on date"), ". Your answers will shape the work, so the more complete they are, the better the result will be. It should take about ", N("Be honest about the time. Small teams are busy: if it would take more than an hour, cut questions.", F("30–60 minutes")), ". If you can’t answer something, leave it blank and we’ll talk about it."]),
     H2([N("Keep this short section as it is: it tells the organisation how to answer. It is meant for them, so it stays in.", "How to fill this in")]),
     bullet([B("Shaded answers"), " are what we already know from our call and your messages. Please check them and add anything relevant. A comment in the margin says what is missing."]),
     bullet([{ i: "[Please add]" }, " marks the questions we have no answer to yet."]),
@@ -191,7 +191,7 @@ function questionnaire() {
     ], [70, 15, 15]),
     ...box([P(["Thank you. I’ll share the final timeline once your answers and documents arrive. ", F("Your name"), ", Handova"], { after: 0 })], "EAF3EF", "0F6F63"),
   ];
-  return x.build(kids, `${OUT}/handova-template-2-questionnaire.docx`);
+  return x.build(kids, `${OUT}/handova-template-5-questionnaire.docx`);
 }
 
 // ---------------------------------------------------------------- 3. Call agenda (to share)
@@ -221,7 +221,7 @@ function agenda() {
     H1("After the call"),
     P(["I’ll send short notes with what we agreed within one working day, and record the key points in Handova Messages. Can’t make it? Please suggest another time from the call card in Handova. ", F("Your name"), ", Handova"]),
   ];
-  return x.build(kids, `${OUT}/handova-template-3-call-agenda.docx`);
+  return x.build(kids, `${OUT}/handova-template-2-call-agenda.docx`);
 }
 
 // ---------------------------------------------------------------- 4. First-call notes
@@ -315,7 +315,7 @@ function checkIn() {
     ...table(["Action", "Who", "When"], [[[F("Action")], [F("Name")], [F("Date")]], [[F("Action")], [F("Name")], [F("Date")]], ["Next check-in or debrief", "Both", [F("Date")]]], [56, 20, 24]),
     P([F("Your name"), ", Handova"]),
   ];
-  return x.build(kids, `${OUT}/handova-template-5-check-in-notes.docx`);
+  return x.build(kids, `${OUT}/handova-template-6-check-in-notes.docx`);
 }
 
 // ---------------------------------------------------------------- 6. Review and recommendations
@@ -345,7 +345,7 @@ function review() {
     bullet([N("Be clear about the limits, so nobody assumes something was checked when it wasn’t.", F("e.g. the budget figures, legal compliance, translation"))]),
     ...box([P(["Thank you for trusting me with this work. ", F("Your name"), ", Handova"], { after: 0 })], "EAF3EF", "0F6F63"),
   ];
-  return x.build(kids, `${OUT}/handova-template-6-review-and-recommendations.docx`);
+  return x.build(kids, `${OUT}/handova-template-7-review-and-recommendations.docx`);
 }
 
 // ---------------------------------------------------------------- 7. Handover note
@@ -382,7 +382,7 @@ function handover() {
     P(["Please confirm what was delivered and write a short endorsement on Handova: open the agreement and select ", N("The endorsement appears on the professional’s impact CV only if the professional chooses to show it.", "“Mark complete and endorse”"), ". It takes two minutes and helps other organisations find professionals like me."]),
     ...box([P(["Thank you, ", F("names"), ". It was a pleasure working with you. ", F("Your name"), ", Handova"], { after: 0 })], "EAF3EF", "0F6F63"),
   ];
-  return x.build(kids, `${OUT}/handova-template-7-handover-note.docx`);
+  return x.build(kids, `${OUT}/handova-template-8-handover-note.docx`);
 }
 
 Promise.all([meetingPrep(), questionnaire(), agenda(), firstCallNotes(), checkIn(), review(), handover()]).then(() => console.log("done"));
