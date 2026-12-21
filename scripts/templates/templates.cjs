@@ -1,7 +1,7 @@
 // Makes the Word templates in assets/templates (21 Dec 2026). Needs the npm package docx (v9).
-// Run from the repo root: node scripts/templates/templates.js assets/templates
+// Run from the repo root: node scripts/templates/templates.cjs assets/templates
 // The seven Handova templates for professionals. Run: node templates.js <outdir>
-const { makeDoc } = require("./lib");
+const { makeDoc } = require("./lib.cjs");
 const OUT = process.argv[2] || "out";
 require("fs").mkdirSync(OUT, { recursive: true });
 const F = (fill) => ({ fill });
