@@ -37,7 +37,7 @@ export function templatesPage() {
   };
   return `<div class="stack" style="--gap:26px">
     <div class="stack" style="--gap:12px">${eyebrow("Templates")}<h1 class="ws-title">Templates for your contribution</h1>
-      <p class="lead" style="max-width:62ch">Word templates to prepare, run and hand over your work. Organisations get documents they recognise from every Handova professional, and you never start from a blank page.</p></div>
+      <p class="lead">Word templates to prepare, run and hand over your work. Organisations get documents they recognise from every Handova professional, and you never start from a blank page.</p></div>
     <section class="card tpl-how" aria-labelledby="tpl-how-h"><h2 id="tpl-how-h">How the templates work</h2>
       <ul class="tpl-keys">
         <li><span class="tpl-swatch hl" aria-hidden="true" data-no-i18n>[Abc]</span><span><strong>Yellow text in brackets</strong> is for you to fill in or adjust. Replace it, then remove the highlight.</span></li>
