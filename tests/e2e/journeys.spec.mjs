@@ -311,6 +311,7 @@ test("after both sign, the organisation proposes a call and the professional con
   await page.goto("/#workspace");
   const turn = page.locator(".jw-card").filter({ hasText: "Confirm your first call" });
   await expect(turn).toContainText("15:00–15:45");
+  await expect(turn.locator("a", { hasText: "Join Google Meet" })).toHaveAttribute("href", "https://meet.google.com/abc-defg-hij");
   await turn.locator("[data-action=meeting-confirm]").click();
   await expect(toast(page)).toContainText("Confirmed");
   await page.goto(`/#conversation/${CONV}`);
