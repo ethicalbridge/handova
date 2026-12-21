@@ -91,7 +91,7 @@ function row(c, tz) {
   const theirs = okZone(c.other_tz) && place(c.other_tz) !== place(tz)
     ? `<span class="cal-their">${tf("{time} for {name}, in {city}", { time: `${dayShort(c.starts_at, c.other_tz) !== dayShort(c.starts_at, tz) ? `<b>${e(dayShort(c.starts_at, c.other_tz))}</b>, ` : ""}${hhmm(c.starts_at, c.other_tz)}`, name: `<span data-no-i18n>${e(c.other_name)}</span>`, city: `<span data-no-i18n>${e(place(c.other_tz))}</span>` })}</span>` : "";
   const acts = [
-    !past && c.status === "confirmed" ? joinLink(c) : "",
+    !past && c.link ? joinLink(c) : "",
     !past && waitingForMe(c) ? confirmActions(c) : "",
     `<a class="btn secondary sm" href="#conversation/${e(c.conversation_id)}">${t("Open the conversation")}</a>`,
     !past ? `<button class="link-btn" type="button" data-action="meeting-ics" data-id="${e(c.id)}" data-conversation="${e(c.conversation_id)}">${icon("calendar", 15)} <span>${t("Add to calendar")}</span></button>` : "",
