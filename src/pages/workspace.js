@@ -58,6 +58,11 @@ export async function workspace(sub, params = new URLSearchParams()) {
     const c = await calendarPage();
     return { ...wsShell("Calendar", c.html, "#workspace/calendar"), after: c.after };
   }
+  // Templates (21 Dec 2026): Word templates for preparing, running and handing over a contribution.
+  if (sub === "templates") {
+    const { templatesPage } = await import("./templates.js");
+    return wsShell("Templates", templatesPage(), "#workspace/templates");
+  }
   if (sub === "profile") {
     return wsShell("Edit profile", `<div class="stack" style="--gap:20px">${back("Back to workspace", "#workspace")}${eyebrow("Your profile")}<h1 style="font-size:clamp(2rem,3.6vw,3rem)">Edit your profile</h1>${suspendedBanner()}${reviewBanner(p)}${profileForm({ ...p, career_stage: priv?.career_stage || "", student: studentOf(priv, p), partnerUnis: await result(db.rpc("partner_universities")).catch(() => []) || [] })}</div>`, "#workspace/profile");
   }
@@ -127,7 +132,7 @@ export async function workspace(sub, params = new URLSearchParams()) {
       } else if (!cs.length) {
         turn.push(jcard("mine", pill("Signed by both"), tf("Plan your first call with {org}", { org }),
           `${needLine(title, e(org))}<p class="small muted">30–45 minutes to meet and agree how you’ll work. The call counts as time on this contribution.</p>${hoursBar(x)}${steps(3)}`,
-          `<button class="btn sm" type="button" data-action="plan-call-for" data-need="${x.need_id}" data-user="${uid}">${icon("calendar", 16)}<span>Plan a call</span></button><button class="btn secondary sm" type="button" data-action="first-call" data-id="${x.id}">Record a call you already had</button>${logBtn("secondary")}${deliver}`));
+          `<button class="btn sm" type="button" data-action="plan-call-for" data-need="${x.need_id}" data-user="${uid}">${icon("calendar", 16)}<span>Plan a call</span></button><button class="btn secondary sm" type="button" data-action="first-call" data-id="${x.id}">Record a call you already had</button>${logBtn("secondary")}<a class="link-btn" href="#workspace/templates">Meeting templates</a>${deliver}`));
       }
     } else {
       turn.push(jcard("mine", pill("Working"), tf("Log your time on {need}", { need: title || "" }),
@@ -260,7 +265,7 @@ function reviewBanner(p) {
 }
 
 function wsShell(title, main, active, badge = 0) {
-  const items = [["home", "Overview", "#workspace", badge || ""], ["user", `<span class="nav-long">Edit profile</span><span class="nav-short">Profile</span>`, "#workspace/profile"], ["shield", `<span class="nav-long">My impact CV</span><span class="nav-short">Impact CV</span>`, `#profile/${state.user.id}`], ["calendar", "Calendar", "#workspace/calendar"]];
+  const items = [["home", "Overview", "#workspace", badge || ""], ["user", `<span class="nav-long">Edit profile</span><span class="nav-short">Profile</span>`, "#workspace/profile"], ["shield", `<span class="nav-long">My impact CV</span><span class="nav-short">Impact CV</span>`, `#profile/${state.user.id}`], ["calendar", "Calendar", "#workspace/calendar"], ["doc", "Templates", "#workspace/templates"]];
   if (state.memberships.length) items.push(["grid", `<span class="nav-long">Organisation workspace</span><span class="nav-short">Organisation</span>`, "#org"]);
   // Handova admins who also have a profile reach Admin from here too, not only from the account menu.
   if (state.isAdmin) items.push(["flag", "Admin", "#admin"]);
