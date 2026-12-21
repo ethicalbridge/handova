@@ -2528,6 +2528,8 @@ a.ao-mini:hover { border-color: var(--teal); background: var(--mint-2); color: v
 .call-zone-note { margin: -2px 0 0; }
 .call-facts { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; font-size: .88rem; color: var(--muted); }
 .call-facts > span { display: inline-flex; gap: 6px; align-items: center; }
+.call-facts .call-link { min-width: 0; }
+.call-facts .call-link a { color: var(--teal, #0f6f63); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .call-note { margin: 0; padding: 9px 12px; border-radius: 12px; background: #faf8f2; font-size: .92rem; overflow-wrap: anywhere; }
 .call-actions { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
 .call-actions .link-btn { min-height: 36px; font-size: .92rem; }

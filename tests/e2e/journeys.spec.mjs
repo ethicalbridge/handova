@@ -300,9 +300,14 @@ test("after both sign, the organisation proposes a call and the professional con
   await form.locator("[type=submit]").click();
   await expect(toast(page)).toContainText("can confirm it or suggest another time");
   await expect(page.locator(".call-card.proposed")).toContainText("You proposed a call");
+  // The link shows for both sides while the call is only proposed.
+  await expect(page.locator(".call-card.proposed .call-link a")).toHaveAttribute("href", "https://meet.google.com/abc-defg-hij");
 
   await signOut(page);
   await signIn(page, "talent@example.test");
+  await page.goto("/#workspace");
+  await page.goto(`/#conversation/${CONV}`);
+  await expect(page.locator(".call-card.proposed .call-link")).toContainText("meet.google.com/abc-defg-hij");
   await page.goto("/#workspace");
   const turn = page.locator(".jw-card").filter({ hasText: "Confirm your first call" });
   await expect(turn).toContainText("15:00–15:45");

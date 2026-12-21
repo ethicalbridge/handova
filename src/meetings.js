@@ -81,7 +81,11 @@ function zonesHtml(m, ctx) {
   const theirDay = dayShort(m.starts_at, ctx.otherTz);
   return `<div class="call-zones">${me}<div class="call-zone"><span class="call-zone-who"><span data-no-i18n>${e(short(ctx))} · ${e(place(ctx.otherTz))}</span></span><strong>${span(m, ctx.otherTz)}</strong><span class="call-zone-day${theirDay !== myDay ? " shift" : ""}">${e(theirDay)}</span></div></div>`;
 }
-const linkFact = (m) => (m.link ? `<span>${icon("video", 16)}<span data-no-i18n>${e(serviceName(m.link))}</span></span>` : `<span>${icon("video", 16)}<span>No call link yet</span></span>`);
+// The call link itself, clickable for both sides as soon as it is added, even before the time is confirmed.
+const shortLink = (url) => url.replace(/^https:\/\//, "").replace(/\/$/, "");
+const linkFact = (m) => (m.link && callLinkOk(m.link)
+  ? `<span class="call-link">${icon("video", 16)}<a href="${e(m.link)}" target="_blank" rel="noopener noreferrer" data-no-i18n>${e(serviceName(m.link))} · ${e(shortLink(m.link))}</a><span class="visually-hidden">${t("(opens in a new tab)")}</span></span>`
+  : m.link ? `<span>${icon("video", 16)}<span data-no-i18n>${e(serviceName(m.link))}</span></span>` : `<span>${icon("video", 16)}<span>No call link yet</span></span>`);
 const joinBtn = (m, cls = "btn sm") => (m.link && callLinkOk(m.link) ? `<a class="${cls}" href="${e(m.link)}" target="_blank" rel="noopener noreferrer">${icon("video", 16)}<span>${tf("Join {service}", { service: `<span data-no-i18n>${e(serviceName(m.link))}</span>` })}</span><span class="visually-hidden">${t("(opens in a new tab)")}</span></a>` : "");
 
 // The full card, in the conversation page.
