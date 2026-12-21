@@ -224,6 +224,9 @@ const actions = {
   "need-submit": (el) => ws.submitForReview(el.dataset.id),
   "need-revise": (el) => ws.reviseDialog(el.dataset.id),
   "first-call": (el) => ws.firstCallDialog(el.dataset.id, el.dataset.held || ""),
+  // Guide videos (21 Dec 2026): a chapter jumps to its point; "Hide" closes the "New here?" card for good.
+  "video-seek": (el) => import("./guide.js").then((g) => g.seekVideo(el)),
+  "guide-dismiss": (el) => import("./guide.js").then((g) => g.dismissGuide(el)),
   // Calls planned in the conversation (14 Dec 2026).
   "plan-call": (el) => mt.openPlanForm(el.dataset.id, el.dataset.replaces || ""),
   "plan-call-open": (el) => { mt.askToPlan(el.dataset.replaces || ""); if (location.hash === `#conversation/${el.dataset.id}`) mt.openPlanForm(el.dataset.id, el.dataset.replaces || ""); else go(`#conversation/${el.dataset.id}`); },

@@ -1,4 +1,5 @@
 import { db, state, result, e, openDialog, closeDialog, toast, go, withForm, invalidMessage, fieldError, fieldErrors, fieldProblem, val, loadSession } from "../core.js";
+import { guidePage, guideNudge } from "../guide.js";
 import { icon, avatar, eyebrow, empty, btn, back, status, pill, field, select, check, formEnd, needCard, tags, languagePicker, skillPicker, dropdown, countrySelect } from "../ui.js";
 import { zoneSelect, labelFor } from "../tz.js";
 import { upcomingCalls, upcomingBox, slotHtml, confirmActions, waitingForMe, whenText, joinLink } from "../meetings.js";
@@ -8,6 +9,8 @@ import { getLang, t, tf, locale } from "../i18n.js";
 import { PRO_AGREEMENT_VERSION, loadAgreementCopy } from "../agreement.js";
 import { QUESTIONS, SURVEY_VERSION, questionHtml, readAnswers, wireExclusive, STAFF_SIZES, CAREER_STAGES } from "../survey.js";
 
+// On phones the menu is a grid of tabs: one row up to five, otherwise two even rows (Guide made six, 21 Dec 2026).
+const tabCols = (n) => (n > 5 ? Math.ceil(n / 2) : n);
 const sideNav = (items, active) => `<nav class="side-nav" aria-label="Workspace">${items.map(([ic, label, href, badge]) => `<a href="${href}" ${href === active ? 'aria-current="page"' : ""}>${icon(ic, 20)}<span>${label}</span>${badge ? `<span class="badge"><span class="visually-hidden">Waiting: </span>${badge}</span>` : ""}</a>`).join("")}</nav>`;
 const card = (title, inner, extra = "") => `<section class="card stack" style="--gap:6px"><div class="row between" style="margin-bottom:8px"><h2 style="font-size:1.7rem">${title}</h2>${extra}</div>${inner}</section>`;
 const listRows = (rows, fallback) => (rows.length ? `<div>${rows.join("")}</div>` : fallback);
@@ -58,6 +61,8 @@ export async function workspace(sub, params = new URLSearchParams()) {
     const c = await calendarPage();
     return { ...wsShell("Calendar", c.html, "#workspace/calendar"), after: c.after };
   }
+  // Guide (21 Dec 2026): the two walkthrough videos, the rules in short and where to find more. First in the menu.
+  if (sub === "guide") return wsShell("Guide", guidePage("professionals"), "#workspace/guide");
   // Templates (21 Dec 2026): Word templates for preparing, running and handing over a contribution.
   if (sub === "templates") {
     const { templatesPage } = await import("./templates.js");
@@ -230,6 +235,7 @@ export async function workspace(sub, params = new URLSearchParams()) {
   const html = `<div class="stack" style="--gap:22px">
     <div class="row between ws-head" style="align-items:flex-end"><div class="stack" style="--gap:12px">${eyebrow("Your workspace")}<h1 class="ws-title">Hello, ${first}.</h1></div>${btn(`Find a need ${icon("arrow", 16)}`, "#needs", "sm")}</div>
     <div class="jw-chips">${turn.length ? `<a class="jw-chip turn" href="#jw-turn"><span class="n">${turn.length}</span> <span>your turn</span></a>` : ""}${waits.length ? `<a class="jw-chip wait" href="#jw-wait"><span class="n">${waits.length}</span> <span>waiting on others</span></a>` : ""}${monthTotal ? `<span class="jw-chip"><span class="n">${mh.used}</span> <span>${tf("of {n} hours given this month", { n: String(monthTotal) })}</span></span>` : ""}</div>
+    ${apps.length || engagements.length ? "" : guideNudge("professionals", "#workspace/guide")}
     ${suspendedBanner()}
     ${p.id_status === "approved" ? "" : identityCard(p)}
     ${reviewBanner(p)}
@@ -265,11 +271,11 @@ function reviewBanner(p) {
 }
 
 function wsShell(title, main, active, badge = 0) {
-  const items = [["home", "Overview", "#workspace", badge || ""], ["user", `<span class="nav-long">Edit profile</span><span class="nav-short">Profile</span>`, "#workspace/profile"], ["shield", `<span class="nav-long">My impact CV</span><span class="nav-short">Impact CV</span>`, `#profile/${state.user.id}`], ["calendar", "Calendar", "#workspace/calendar"], ["doc", "Templates", "#workspace/templates"]];
+  const items = [["youtube", "Guide", "#workspace/guide"], ["home", "Overview", "#workspace", badge || ""], ["user", `<span class="nav-long">Edit profile</span><span class="nav-short">Profile</span>`, "#workspace/profile"], ["shield", `<span class="nav-long">My impact CV</span><span class="nav-short">Impact CV</span>`, `#profile/${state.user.id}`], ["calendar", "Calendar", "#workspace/calendar"], ["doc", "Templates", "#workspace/templates"]];
   if (state.memberships.length) items.push(["grid", `<span class="nav-long">Organisation workspace</span><span class="nav-short">Organisation</span>`, "#org"]);
   // Handova admins who also have a profile reach Admin from here too, not only from the account menu.
   if (state.isAdmin) items.push(["flag", "Admin", "#admin"]);
-  return { title, html: `<div class="workspace org-ws pro-ws" style="--tabs:${items.length}">${sideNav(items, active)}<div class="ws-main">${main}</div></div>` };
+  return { title, html: `<div class="workspace org-ws pro-ws" style="--tabs:${tabCols(items.length)}">${sideNav(items, active)}<div class="ws-main">${main}</div></div>` };
 }
 
 // ================= Organisation workspace =================
@@ -352,11 +358,11 @@ export async function org(sub, id) {
   const approved = o.status === "approved";
   const [data] = await Promise.all([sub === "details" || sub === "need" || sub === "endorse" ? null : loadOrg(o), loadPersonState().catch(() => {})]);
   const todoCount = data ? todoItems(o, data).length : 0;
-  const items = [["home", "To do", "#org", todoCount || ""], ["doc", "Needs", "#org/needs"], ["calendar", "Calendar", "#org/calendar"], ["people", `<span class="nav-long">Find talent</span><span class="nav-short">Talent</span>`, "#talent?from=org"], ["settings", `<span class="nav-long">Organisation profile</span><span class="nav-short">Profile</span>`, "#org/details"]];
-  const active = sub === "details" ? "#org/details" : sub === "calendar" ? "#org/calendar" : sub === "needs" || sub === "need" ? "#org/needs" : "#org";
+  const items = [["youtube", "Guide", "#org/guide"], ["home", "To do", "#org", todoCount || ""], ["doc", "Needs", "#org/needs"], ["calendar", "Calendar", "#org/calendar"], ["people", `<span class="nav-long">Find talent</span><span class="nav-short">Talent</span>`, "#talent?from=org"], ["settings", `<span class="nav-long">Organisation profile</span><span class="nav-short">Profile</span>`, "#org/details"]];
+  const active = sub === "guide" ? "#org/guide" : sub === "details" ? "#org/details" : sub === "calendar" ? "#org/calendar" : sub === "needs" || sub === "need" ? "#org/needs" : "#org";
   const head = (title, action = "") => `<div class="row between ws-head" style="align-items:flex-end"><div class="stack" style="--gap:18px"><div class="row" style="--gap:10px">${o.logo_url ? `<img class="ws-logo" src="${e(o.logo_url)}" width="40" height="40" alt="">` : ""}${eyebrow(e(o.name))}${ORG_STATUS[o.status] ? pill(...ORG_STATUS[o.status]) : ""}</div><h1 class="ws-title">${title}</h1></div>${action}</div>`;
   const switcher = state.memberships.length > 1 ? `<label class="field" style="max-width:360px">Organisation<select data-action="switch-org">${state.memberships.map((x) => `<option value="${x.organisation_id}" ${x.organisation_id === o.id ? "selected" : ""}>${e(x.organisation.name)}</option>`).join("")}</select></label>` : "";
-  const shell = (main) => ({ title: `${o.name} · workspace`, html: `<div class="workspace org-ws">${sideNav(items, active)}<div class="ws-main">${main}</div></div>` });
+  const shell = (main) => ({ title: `${o.name} · workspace`, html: `<div class="workspace org-ws" style="--tabs:${tabCols(items.length)}">${sideNav(items, active)}<div class="ws-main">${main}</div></div>` });
   const late = data ? overdueEng(data.engs, data.hours) : null;
   const paused = late ? `<div class="banner alert">${icon("alert", 22)}<p><strong>New needs are paused.</strong> <span>${personName(late)}’s work on ${quoted(late.scope?.need_title || "")} has been waiting for your endorsement for ${daysSince(dueSince(late, data.hours))} days.</span> <span>Finish and endorse it, and you can send new needs for review again.</span> <a href="#org/needs/${late.need_id}" style="font-weight:700">Open the need</a></p></div>` : "";
   // Changes to an approved organisation's public details wait for Handova (B5).
@@ -397,6 +403,7 @@ export async function org(sub, id) {
     return shell(`<div class="stack" style="--gap:20px">${back(n ? "Back to the need" : "All needs", n ? `#org/needs/${n.id}` : "#org/needs")}${head(n ? "Edit need" : "Post a need")}${note}${info}${needForm(n, o, approved, await talentLanguages(), data ? placesInUse(data.needs, data.engs) >= 3 : false)}</div>`);
   }
 
+  if (sub === "guide") return shell(guidePage("organisations"));
   if (sub === "needs" && id) return shell(await needPage(o, approved, data, id, head));
 
   if (sub === "needs") {
@@ -424,6 +431,7 @@ export async function org(sub, id) {
     ? empty("Start by posting a need", "One piece of work, up to 16 hours: describe one clear output and the skills involved.", btn("Post a need", "#org/need", "sm"))
     : empty("Nothing needs you right now", "When someone applies, logs hours or needs your signature, it appears here and we notify you.", btn("See your needs", "#org/needs", "secondary sm"));
   return { ...shell(`<div class="stack" style="--gap:22px">${head("To do", postBtn)}${switcher}${banner}
+    ${data.needs.length ? "" : guideNudge("organisations", "#org/guide")}
     ${surveyAsk(data.surveys || [], "organisation")}
     <section class="card stack" style="--gap:6px"><h2 class="card-title">Waiting for you</h2>${todo.length ? `<div>${todo.map((t) => t.html).join("")}</div>` : none}</section>
     ${upcomingBox(data.calls || [], { limit: 8 })}
