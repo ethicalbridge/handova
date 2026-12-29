@@ -2799,3 +2799,71 @@ button.cal-day:hover { border-color: var(--teal); }
 .guide-links a > span { flex: 1; }
 .guide-links a:hover { border-color: var(--teal); }
 .guide-nudge { align-items: center; flex-wrap: wrap; }
+/* Timeline (29 Dec 2026): one row per need, one column per step. Whose turn keeps the colours of the old Progress page:
+   Handova teal, organisation brown, professional blue. Waiting too long is clay. */
+.tl-w { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: .7rem; font-weight: 800; letter-spacing: .02em; color: #fff; white-space: nowrap; }
+.tl-w-H { background: var(--teal); } .tl-w-O { background: #9a6212; } .tl-w-P { background: #4c5aa8; }
+.tl-who { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+.tl-key { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin: 0; }
+.tl-key .tl-c { display: inline-flex; flex-direction: row; min-height: 0; padding: 3px 8px; }
+.tl-key .tl-future { width: 26px; height: 14px; padding: 0; }
+.tl-strip { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 6px; }
+.tl-s > a, .tl-s > button { position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; gap: 4px; padding: 10px 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); color: var(--ink); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.tl-s > a:hover, .tl-s > button:hover { border-color: var(--teal); }
+.tl-s > button[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.tl-s.zero > a, .tl-s.zero > button { background: transparent; color: var(--muted); }
+.tl-s.late > a, .tl-s.late > button { border-color: #e6b9a6; background: #fdf3ee; }
+.tl-s.neck > a, .tl-s.neck > button { border: 2px solid var(--clay); }
+.tl-s-l { font-size: .78rem; font-weight: 700; line-height: 1.25; min-height: 2.5em; }
+.tl-s-n { font: 500 1.9rem/1 var(--serif); }
+.tl-s-d { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; line-height: 1.3; }
+.tl-s-late { color: var(--clay-ink); font-weight: 700; }
+.tl-neck { position: absolute; top: -9px; right: 8px; padding: 1px 8px; border-radius: 999px; background: var(--clay); color: #fff; font-size: .68rem; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+.tl-table { display: grid; gap: 0; overflow-x: auto; }
+.tl-row { display: grid; grid-template-columns: minmax(200px, 1.6fr) repeat(var(--cols), minmax(92px, 1fr)); gap: 6px; align-items: stretch; padding: 8px 0; border-top: 1px solid var(--line); min-width: calc(200px + var(--cols) * 98px); }
+.tl-row[hidden] { display: none; }
+.tl-head { border-top: 0; padding-top: 0; font-size: .74rem; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); align-items: end; }
+.tl-row.late .tl-name a { color: var(--clay-ink); }
+.tl-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-right: 6px; }
+.tl-name a { font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+.tl-rem { display: inline-flex; align-items: center; gap: 4px; }
+.tl-c { height: 100%; min-height: 44px; display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 6px 8px; border-radius: 10px; font-size: .8rem; line-height: 1.3; }
+.tl-c svg { flex: none; }
+.tl-done { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 4px; justify-content: flex-start; background: var(--mint-2); color: var(--teal); font-weight: 700; }
+.tl-done .tl-sub { flex-basis: 100%; color: var(--muted); font-weight: 400; }
+.tl-now { background: var(--paper); border: 2px solid var(--ink); color: var(--ink); }
+.tl-now strong { font-weight: 700; }
+.tl-now.late { border-color: var(--clay); background: #fdf3ee; }
+.tl-now.late .tl-sub { color: var(--clay-ink); font-weight: 700; }
+.tl-sub { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; font-size: .74rem; color: var(--muted); }
+.tl-future { border: 1px dashed var(--line); background: transparent; }
+.tl-stop { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px; background: #efece5; color: var(--muted); font-weight: 600; }
+.tl-fold { border-top: 1px solid var(--line); padding-top: 12px; }
+.tl-fold > summary { cursor: pointer; font-weight: 700; }
+.tl-fold[open] > summary { margin-bottom: 10px; }
+@media (max-width: 900px) {
+  .tl-strip { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
+  .tl-table { overflow: visible; }
+  .tl-head { display: none; }
+  .tl-row { grid-template-columns: 1fr; min-width: 0; gap: 4px; padding: 14px 0; }
+  .tl-row > [role="cell"]:has(.tl-future) { display: none; }
+  .tl-c { min-height: 0; }
+  .tl-done .tl-sub { flex-basis: auto; }
+  .tl-c .visually-hidden { position: static !important; width: auto !important; height: auto !important; clip: auto !important; overflow: visible !important; white-space: normal !important; margin: 0 !important; font-weight: 700; color: var(--ink); }
+}
+/* Admin home: the joining lines and the one-line health row. */
+.ao-fun { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 6px 0; }
+.ao-fun-l { font-weight: 700; }
+.ao-fun-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; }
+.ao-fun-steps li { display: inline-flex; align-items: baseline; gap: 6px; }
+.ao-fun-steps a { color: var(--ink); text-decoration: none; }
+.ao-fun-steps a:hover { text-decoration: underline; }
+.ao-fun-steps strong { font: 500 1.45rem/1 var(--serif); }
+.ao-fun-arrow { color: var(--line-strong); }
+.ao-health { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 0; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); }
+.ao-health a { display: inline-flex; align-items: center; gap: 4px; }
+.ao-health a.hot { color: var(--clay-ink); font-weight: 700; }
+.adm-caught { display: flex; gap: 14px; align-items: center; }
+.adm-caught .h3 { margin: 0 0 2px; }
+@media (max-width: 640px) { .ao-fun { grid-template-columns: 1fr; gap: 4px; } }
+.ao-ph h3.ao-kicker { font: 800 .78rem/1.2 var(--sans); margin: 0; }
