@@ -1,299 +1,226 @@
-// Handova only: where every organisation, need, professional and contribution is, how long each step took or has been
-// waiting and on whom, and the reminders already sent. Data: one read-only snapshot from the admin_progress() function.
-//
-// 16 Nov 2026 (after a panel of three data analysts): one set of step definitions feeds both the synthesis at the top
-// ("Where the journey slows down", the average per step) and one card per organisation, need, professional or
-// contribution below it. Each card opens with what it is waiting on now, a verdict (nudge today, your turn, reminded,
-// on track) and the reminders already sent on that step; then the steps it has reached, each with its own time against
-// the typical one. This replaces the separate "Waiting right now" list and the dot timelines.
+// Handova only: one timeline of where everything is (29 Dec 2026, replacing "Progress and bottlenecks").
+// Each need is one row, from the day it was sent for review to the organisation's endorsement. A need is for one
+// professional, so its contribution continues on the same row. Every row uses the same columns: a finished step shows
+// its date, the step it is at shows who it is waiting on and for how long, and later steps stay empty. Reading down
+// one column shows everything stuck at that step; the strip above the table counts them, so the bottleneck is the
+// column with the most waiting too long. Below it, the same for organisations and professionals still joining.
+// Data: the admin_progress() snapshot (with the hours and endorsement dates added on 29 Dec 2026) and admin_first_calls().
 import { db, state, result, e } from "../core.js";
-import { icon, eyebrow, back, pill } from "../ui.js";
+import { icon, eyebrow, back } from "../ui.js";
 import { date } from "../utils.js";
 
-const DAY = 864e5, HOUR = DAY / 24;
+const DAY = 864e5;
 // Dates come as ISO strings or as "2026-11-11 03:43:47.8+00" from text columns.
 const t = (x) => (x ? new Date(String(x).replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00")).getTime() : null);
 const short = (d) => (d ? date(d, { day: "numeric", month: "short" }) : "");
-// The first-call step from admin_first_calls (14 Dec 2026): state and date only, never times or links.
-const firstCallText = (f) => (!f ? "" : f.state === "held" ? `<span>first call held</span> ${short(f.on_date)}` : f.state === "booked" ? `<span>first call booked for</span> ${short(f.on_date)}` : f.state === "proposed" ? "<span>first call proposed, not answered yet</span>" : "<span>no first call planned yet</span>");
-const WHO_LETTER = { H: "Handova", O: "Organisation", P: "Professional" };
-const whoDots = (who) => [...who].map((k) => `<span class="pg-letter pg-letter-${k}" title="${WHO_LETTER[k]}"><span aria-hidden="true">${k}</span><span class="visually-hidden">${WHO_LETTER[k]}</span></span>`).join("");
-// "under 1 hour", "5 hours", "2.5 days", "12 days".
-const howLong = (dd) => { if (dd * 24 < 1) return "<span>under 1 hour</span>"; if (dd < 1) { const h = Math.round(dd * 24); return `${h} ${h === 1 ? "<span>hour</span>" : "<span>hours</span>"}`; } const v = dd < 10 ? Math.round(dd * 10) / 10 : Math.round(dd); return `${v} ${v === 1 ? "<span>day</span>" : "<span>days</span>"}`; };
+const days = (from) => Math.max(0, Math.floor((Date.now() - t(from)) / DAY));
+const daysText = (n) => (n < 1 ? "<span>today</span>" : n === 1 ? "<span>1 day</span>" : `${n} <span>days</span>`);
+const latest = (...xs) => xs.filter(Boolean).sort((a, b) => t(a) - t(b)).pop() || null;
+const WHO = { H: "Handova", O: "Organisation", P: "Professional" };
+const whoTag = (who) => `<span class="tl-who">${[...who].map((k) => `<span class="tl-w tl-w-${k}">${WHO[k]}</span>`).join("")}</span>`;
 
-// Every step, in the order things happen, with whose turn it is.
-const STEPS = {
-  o_signup: ["Signs up → sends the organisation for review", "O"],
-  o_review: ["Organisation sent → reviewed by Handova", "H"],
-  o_changes: ["Asked for changes → sends the organisation again", "O"],
-  o_first_need: ["Organisation approved → sends its first need", "O"],
-  n_review: ["Need sent → reviewed by Handova", "H"],
-  n_changes: ["Need sent back for changes → sent again", "O"],
-  n_first_app: ["Need live → first application", "P"],
-  n_chosen: ["First application → professional chosen", "O"],
-  p_send: ["Signs up → sends the profile for review", "P"],
-  p_review: ["Profile sent → reviewed by Handova", "H"],
-  p_changes: ["Asked for changes → sends the profile again", "P"],
-  p_id: ["Signs up → identity checked", "P"],
-  p_first_app: ["Profile approved → first application", "P"],
-  c_pro_sign: ["Professional chosen → professional signs the agreement", "P"],
-  c_org_sign: ["Professional chosen → organisation signs the agreement", "O"],
-  c_call: ["Agreement signed → first call", "OP"],
-  c_deliver: ["First call → work delivered", "P"],
-  c_finish: ["Work delivered → finished and endorsed", "O"],
-  c_q_org: ["Finished → organisation answers the questionnaire", "O"],
-  c_q_pro: ["Finished → professional answers the questionnaire", "P"],
-};
-const VIEWS = [
-  ["orgs", "Organisations join", ["o_signup", "o_review", "o_changes", "o_first_need"]],
-  ["needs", "Needs", ["n_review", "n_changes", "n_first_app", "n_chosen"]],
-  ["pros", "Professionals join", ["p_send", "p_review", "p_changes", "p_id", "p_first_app"]],
-  ["contribs", "Working together", ["c_pro_sign", "c_org_sign", "c_call", "c_deliver", "c_finish", "c_q_org", "c_q_pro"]],
-];
-// Which step an automatic reminder is about (by its kind); anything else goes to the step that was waiting when it was sent.
-const REMINDER_STEP = [
-  [/^(finish_signup|signup_reminder)/, ["o_signup", "p_send"]], [/^changes_reminder/, ["o_changes", "n_changes", "p_changes"]], [/^retention_org/, ["o_first_need"]], [/^profile_unsent/, ["p_send"]],
-  [/^retention_reminder/, ["p_first_app"]], [/^(need_reminder|reply_reminder)/, ["n_chosen"]], [/^apply_by_/, ["n_first_app", "n_chosen"]],
-  [/^sign_reminder/, ["c_pro_sign", "c_org_sign"]], [/^first_call/, ["c_call"]], [/^activity_reminder/, ["c_deliver"]],
-  [/^endorse_reminder/, ["c_finish"]], [/^survey/, ["c_q_org", "c_q_pro"]],
+// The columns of the work timeline, in the order things happen. `late` is how many days a wait can last before it is
+// marked as waiting too long (reminders go out around then too).
+export const WORK = [
+  ["sent", "Sent for review"],
+  ["approved", "Approved"],
+  ["applied", "First application"],
+  ["chosen", "Professional chosen"],
+  ["signed", "Agreement signed"],
+  ["call", "First call"],
+  ["hours", "Hours logged"],
+  ["delivered", "Work delivered"],
+  ["endorsed", "Endorsed"],
 ];
 
-// One step instance: [key, from, to, stillWaiting, label?]. A finished step counts its real time; one still waiting
-// counts from `from` until now.
-function journeys(d) {
-  const now = Date.now();
-  const after = (list, at) => (list || []).find((x) => t(x.at ?? x) > t(at));
-  const sends = (x) => (x.sent || []).map(String);
-  const firstSent = (x) => sends(x)[0] || x.created_at;
-  // Each time something was sent → the first admin decision after it (or the approval date, for older records).
-  const reviews = (key, x, pending) => { const ss = sends(x); if (!ss.length) return x.created_at ? [[key, x.created_at, x.approved_at, pending && !x.approved_at]] : [];
-    return ss.map((s, i) => { const dc = after(x.decisions, s); const end = dc?.at || (x.approved_at && t(x.approved_at) > t(s) ? x.approved_at : null); return [key, s, end, !end && pending && i === ss.length - 1, i ? "Sent again → reviewed by Handova" : null]; }); };
-  // Each "asked for changes" → the next time it was sent again.
-  // Older records may lack the decision: then the wait counts from the last time it was sent.
-  const resends = (key, x, action, waiting) => { const r = (x.decisions || []).filter((a) => a.a === action).map((a) => { const nx = after(sends(x), a.at); return [key, a.at, nx || null, !nx && waiting]; });
-    return waiting && !r.some((i) => i[3]) ? [...r, [key, sends(x).pop() || x.sent_at || x.created_at, null, true]] : r; };
-  const needsOf = (o) => d.needs.filter((n) => n.org_id === o.id).sort((a, b) => t(firstSent(a)) - t(firstSent(b)));
-  const signedBoth = (c) => (c.org_signed_at && c.talent_signed_at ? [c.org_signed_at, c.talent_signed_at].sort((a, b) => t(a) - t(b)).pop() : null);
-  const signing = (c) => c.status === "awaiting_signatures", live = (c) => c.status === "active" || signing(c);
-  const survey = (v) => (v ? String(v).split("|")[1] : null);
+// One row per need that has been sent for review. Each cell: { done: date, text } or { now: true, who, since, text,
+// late } or { stop: text } or nothing (not reached yet).
+export function workRows(d, firstCalls = [], declined = {}) {
+  const callOf = (id) => firstCalls.find((f) => f.engagement_id === id);
   const today = new Date().toISOString().slice(0, 10);
-  const out = { orgs: [], needs: [], pros: [], contribs: [] };
-  for (const o of d.orgs) {
-    const ns = needsOf(o), live_ = o.status !== "suspended";
-    const steps = [
-      o.account_at && ["o_signup", o.account_at, firstSent(o), false],
-      ...reviews("o_review", o, o.status === "pending"),
-      ...resends("o_changes", o, "org_changes_requested", o.status === "changes_requested"),
-      o.approved_at && ["o_first_need", o.approved_at, ns.length ? firstSent(ns[0]) : null, live_ && o.status === "approved" && !ns.length],
-    ].filter(Boolean);
-    const extras = o.changes_waiting ? [{ who: "H", text: "Changes to the organisation to approve", since: null }] : [];
-    out.orgs.push({ x: o, steps, extras, needs: ns.map((n) => ({ title: n.title, at: firstSent(n), id: n.id })) });
-  }
+  const rows = [];
   for (const n of d.needs) {
-    const open = n.status === "open";
-    const steps = [
-      ...reviews("n_review", n, n.status === "pending"),
-      ...resends("n_changes", n, "need_draft", n.status === "draft"),
-      (n.published_at || n.approved_at) && ["n_first_app", n.published_at || n.approved_at, n.first_app_at, open && !n.first_app_at],
-      n.first_app_at && ["n_chosen", n.first_app_at, n.chosen_at, open && !n.chosen_at],
-    ].filter(Boolean);
-    const extras = [];
-    if (n.requested_deadline) extras.push({ who: "H", text: "New apply-by date to approve", since: null });
-    if (open && n.deadline && n.deadline < today && !n.requested_deadline) extras.push({ who: "O", text: "Apply-by date passed, no new date chosen", since: n.deadline });
-    out.needs.push({ x: n, steps, extras });
+    const sent = (n.sent || []).map(String), decisions = n.decisions || [];
+    const sentBack = [...decisions].reverse().find((x) => x.a === "need_draft");
+    if (!sent.length && !sentBack && n.status === "draft") continue; // a draft the organisation never sent
+    const c = (d.contribs || []).filter((x) => x.need_id === n.id).sort((a, b) => t(b.created_at) - t(a.created_at))[0];
+    const cells = {}, now = (k, who, since, text, late) => { cells[k] = { now: true, who, since, text, late: since != null && days(since) > late }; };
+    cells.sent = { done: sent[0] || n.created_at };
+    const live = n.published_at || n.approved_at;
+    if (live) cells.approved = { done: live };
+    else if (declined[n.id]) cells.approved = { stop: "Rejected" };
+    else if (n.status === "pending") now("approved", "H", sent[sent.length - 1] || n.created_at, "To review", 2);
+    else if (n.status === "draft") now("approved", "O", sentBack?.at || n.created_at, "Sent back for changes", 7);
+    if (live) {
+      if (n.first_app_at) cells.applied = { done: n.first_app_at, text: `${n.apps} ${n.apps === 1 ? "<span>application</span>" : "<span>applications</span>"}` };
+      else if (n.status === "open") {
+        if (n.deadline && n.deadline < today) now("applied", "O", n.deadline, n.requested_deadline ? "New apply-by date to approve" : "Apply-by date passed", 0);
+        else now("applied", "P", live, n.deadline ? `<span>Open until</span> ${short(n.deadline)}` : "Open", 9999);
+        if (n.requested_deadline) cells.applied.who = "H";
+      } else cells.applied = { stop: "Closed without applications" };
+    }
+    if (cells.applied?.done) {
+      const chosen = c?.created_at || n.chosen_at;
+      if (chosen) cells.chosen = { done: chosen, text: c?.pro ? `<span data-no-i18n>${e(c.pro)}</span>` : "" };
+      else if (n.status === "open") now("chosen", "O", n.first_app_at, n.apps_pending ? `${n.apps_pending} <span>to answer</span>` : "To choose", 7);
+      else cells.chosen = { stop: "Closed without a match" };
+    }
+    if (c) {
+      const ended = c.status === "ended";
+      const both = c.org_signed_at && c.talent_signed_at ? latest(c.org_signed_at, c.talent_signed_at) : null;
+      const steps = [];
+      if (both) cells.signed = { done: both };
+      else steps.push(() => now("signed", `${c.org_signed_at ? "" : "O"}${c.talent_signed_at ? "" : "P"}`, c.created_at, "To sign", 3));
+      if (both) {
+        const f = callOf(c.id);
+        if (c.first_call_at) cells.call = { done: c.first_call_at };
+        else steps.push(() => now("call", "OP", both, f?.state === "booked" ? `<span>Booked for</span> ${short(f.on_date)}` : f?.state === "proposed" ? "Proposed, not answered" : "Not planned yet", f?.state === "booked" ? 9999 : 7));
+      }
+      const delivered = c.delivered_at || c.endorse_due_since || c.completed_at;
+      const logged = Number(c.hours_logged) || 0, agreed = Number(c.hours_agreed) || 0, pending = Number(c.hours_pending) || 0;
+      const hoursText = `${logged}${agreed ? ` <span>of</span> ${agreed}` : ""} <span>h</span>${pending ? ` · ${pending} <span>h to approve</span>` : ""}`;
+      if (c.first_call_at) {
+        if (delivered) cells.hours = { done: c.hours_last_at || delivered, text: hoursText };
+        else if (pending) steps.push(() => now("hours", "O", c.hours_last_at, hoursText, 14));
+        else steps.push(() => now("hours", "P", c.hours_last_at || c.first_call_at, logged ? `${hoursText}<span class="tl-sub"><span>last logged</span> ${short(c.hours_last_at)}</span>` : "No hours logged yet", 14));
+      }
+      if (delivered) cells.delivered = { done: delivered };
+      if (c.completed_at) cells.endorsed = { done: c.completed_at };
+      else if (delivered) steps.push(() => now("endorsed", "O", delivered, "To endorse", 7));
+      if (ended) { const k = WORK.map(([x]) => x).find((x) => !cells[x]) || "endorsed"; cells[k] = { stop: "Ended early", at: c.ended_at }; }
+      else steps.slice(0, 1).forEach((f) => f()); // only the first step not done is the one it is waiting at
+    }
+    const at = WORK.findIndex(([k]) => cells[k]?.now);
+    const stopped = WORK.some(([k]) => cells[k]?.stop);
+    const done = !!cells.endorsed?.done;
+    rows.push({ n, c, cells, at, stopped, done, wait: at >= 0 ? cells[WORK[at][0]] : null });
+  }
+  // In journey order, then the longest wait first.
+  return rows.sort((a, b) => (a.at < 0) - (b.at < 0) || a.at - b.at || (b.wait?.since ? days(b.wait.since) : 0) - (a.wait?.since ? days(a.wait.since) : 0));
+}
+
+// Organisations and professionals still joining, each with its own columns.
+export const ORG_STEPS = [["signup", "Signed up"], ["sent", "Organisation sent"], ["approved", "Approved"], ["need", "First need sent"]];
+export const PRO_STEPS = [["signup", "Signed up"], ["sent", "Profile sent"], ["approved", "Approved"], ["id", "Identity checked"], ["applied", "First application"]];
+export function joinRows(d) {
+  const orgs = [], pros = [];
+  const firstNeed = (o) => d.needs.filter((n) => n.org_id === o.id && ((n.sent || []).length || n.status !== "draft")).map((n) => (n.sent || [])[0] || n.created_at).sort((a, b) => t(a) - t(b))[0];
+  for (const o of d.orgs) {
+    if (o.status === "suspended" || o.status === "rejected") continue;
+    const cells = {}, now = (k, who, since, text, late) => { cells[k] = { now: true, who, since, text, late: days(since) > late }; };
+    const sent = (o.sent || []).map(String);
+    cells.signup = { done: o.account_at || o.created_at };
+    cells.sent = { done: sent[0] || o.created_at };
+    const asked = [...(o.decisions || [])].reverse().find((x) => x.a === "org_changes_requested");
+    if (o.status === "approved") cells.approved = { done: o.approved_at };
+    else if (o.status === "changes_requested") now("approved", "O", asked?.at || sent[sent.length - 1] || o.created_at, "Details requested", 7);
+    else now("approved", "H", sent[sent.length - 1] || o.created_at, "To review", 2);
+    const fn = firstNeed(o);
+    if (o.status === "approved") { if (fn) cells.need = { done: fn }; else now("need", "O", o.approved_at, "No need sent yet", 14); }
+    const at = ORG_STEPS.findIndex(([k]) => cells[k]?.now);
+    orgs.push({ x: o, cells, at, done: at < 0, wait: at >= 0 ? cells[ORG_STEPS[at][0]] : null });
   }
   for (const p of d.pros) {
-    const on = !p.closed_at, s0 = sends(p)[0] || p.sent_at;
-    const rv = sends(p).length ? reviews("p_review", p, p.review_status === "pending") : p.sent_at ? [["p_review", p.sent_at, p.approved_at, p.review_status === "pending" && !p.approved_at]] : [];
-    const steps = [
-      ["p_send", p.signed_up_at, s0 || null, on && !s0 && !p.approved_at],
-      ...rv,
-      ...resends("p_changes", p, "profile_changes_requested", on && p.review_status === "changes_requested"),
-      ["p_id", p.signed_up_at, p.id_verified_at, on && p.id_status !== "approved"],
-      p.approved_at && ["p_first_app", p.approved_at, p.first_app_at, on && p.published && !p.first_app_at],
-    ].filter(Boolean);
-    const extras = [];
-    if (["name_mismatch", "in_review"].includes(p.id_status)) extras.push({ who: "H", text: "Identity check to review", since: null });
-    const inv = (d.invites || []).filter((i) => i.pro_id === p.id && i.status === "pending").sort((a, b) => t(a.created_at) - t(b.created_at));
-    if (on && inv.length) extras.push({ who: "P", text: inv.length === 1 ? "Invited to a need, no answer yet" : "Invited to needs, no answer yet", since: inv[0].created_at });
-    out.pros.push({ x: p, steps, extras });
+    if (p.closed_at) continue;
+    const cells = {}, now = (k, who, since, text, late) => { cells[k] = { now: true, who, since, text, late: days(since) > late }; };
+    const sent = (p.sent || []).map(String), s0 = sent[0] || p.sent_at;
+    cells.signup = { done: p.signed_up_at };
+    const asked = [...(p.decisions || [])].reverse().find((x) => x.a === "profile_changes_requested");
+    if (s0 || p.approved_at) cells.sent = { done: s0 || p.approved_at };
+    if (p.review_status === "approved") cells.approved = { done: p.approved_at };
+    if (p.id_status === "approved") cells.id = { done: p.id_verified_at || p.approved_at };
+    if (p.first_app_at) cells.applied = { done: p.first_app_at };
+    // The one step it is waiting at: the first one not done.
+    if (!cells.sent) now("sent", "P", p.signed_up_at, "Profile not sent yet", 7);
+    else if (!cells.approved) p.review_status === "changes_requested" ? now("approved", "P", asked?.at || s0, "Changes requested", 7) : now("approved", "H", sent[sent.length - 1] || s0, "To review", 2);
+    else if (!cells.id) ["name_mismatch", "in_review"].includes(p.id_status) ? now("id", "H", p.approved_at, "To confirm", 2) : now("id", "P", p.approved_at, "Not done yet", 14);
+    else if (!cells.applied) now("applied", "P", latest(p.approved_at, cells.id.done), "No application yet", 30);
+    const at = PRO_STEPS.findIndex(([k]) => cells[k]?.now);
+    pros.push({ x: p, cells, at, done: at < 0, wait: at >= 0 ? cells[PRO_STEPS[at][0]] : null });
   }
-  for (const c of d.contribs) {
-    const both = signedBoth(c), done = c.status === "completed";
-    const steps = [
-      ["c_pro_sign", c.created_at, c.talent_signed_at, signing(c) && !c.talent_signed_at],
-      ["c_org_sign", c.created_at, c.org_signed_at, signing(c) && !c.org_signed_at],
-      both && ["c_call", both, c.first_call_at, live(c) && !c.first_call_at],
-      c.first_call_at && ["c_deliver", c.first_call_at, c.delivered_at, live(c) && !c.delivered_at],
-      c.delivered_at && ["c_finish", c.delivered_at, c.completed_at, live(c) && !c.completed_at],
-      c.completed_at && ["c_q_org", c.completed_at, survey(c.survey_org), done && !c.survey_org],
-      c.completed_at && ["c_q_pro", c.completed_at, survey(c.survey_pro), done && !c.survey_pro],
-    ].filter(Boolean);
-    const extras = live(c) && Number(c.hours_pending) ? [{ who: "O", text: `${Number(c.hours_pending)} <span>hours to review</span>`, since: c.hours_first_at }] : [];
-    out.contribs.push({ x: c, steps, extras });
-  }
-  // Durations, then the typical time per step (the average of every instance, finished or still waiting).
-  const all = [];
-  for (const k of Object.keys(out)) for (const j of out[k]) {
-    j.steps = j.steps.filter(([, from, to, w]) => from && (to || w)).map(([key, from, to, waiting, label]) => ({ key, from, to, waiting, label: label || STEPS[key][0], who: STEPS[key][1], dur: Math.max(0, ((to ? t(to) : now) - t(from)) / DAY), reminders: [] }));
-    all.push(...j.steps);
-  }
-  const typical = {}, mean = (v) => (v.length ? { avg: v.reduce((a, b) => a + b, 0) / v.length, n: v.length } : { avg: null, n: 0 });
-  // The synthesis counts waiting steps too; a verdict compares with finished ones only, so a step that is the only
-  // example of itself is not "typical" by definition.
-  for (const key of Object.keys(STEPS)) { typical[key] = mean(all.filter((s) => s.key === key).map((s) => s.dur)); typical[key].done = mean(all.filter((s) => s.key === key && !s.waiting).map((s) => s.dur)).avg; }
-  // Put each reminder on the step it is about: the step of its kind that was open when it was sent, else any open step
-  // that was not Handova's turn. Automatic identity prompts are not reminders about a stuck step.
-  for (const k of Object.keys(out)) for (const j of out[k]) {
-    j.loose = [];
-    for (const r of (j.x.reminders || []).filter((r) => r.kind !== "id_check")) {
-      const at = t(r.at), open = j.steps.filter((s) => t(s.from) <= at + 6e4 && at <= (s.to ? t(s.to) : now));
-      const keys = REMINDER_STEP.find(([re]) => re.test(r.kind))?.[1] || [];
-      const s = open.find((x) => keys.includes(x.key)) || open.find((x) => x.who !== "H");
-      (s ? s.reminders : j.loose).push(r);
-    }
-  }
-  return { out, typical };
+  const order = (a, b) => (a.at < 0) - (b.at < 0) || a.at - b.at || (b.wait ? days(b.wait.since) : 0) - (a.wait ? days(a.wait.since) : 0);
+  return { orgs: orgs.sort(order), pros: pros.sort(order) };
 }
 
-// How one step compares with the typical time for it: "faster", "about typical", "2.5× typical".
-function compare(s, typ) {
-  if (typ?.avg == null || typ.n < 2 && s.dur === typ.avg) return { tone: "", text: "" };
-  const r = s.dur / Math.max(typ.avg, 1 / 24);
-  if (s.dur < 1 / 24 && typ.avg < 1 / 24) return { tone: "ok", text: "about typical" };
-  if (r < 0.5) return { tone: "fast", text: "faster" };
-  if (r <= 1.5) return { tone: "ok", text: "about typical" };
-  return { tone: r <= 3 ? "slow" : "late", text: `${r < 10 ? Math.round(r * 10) / 10 : Math.round(r)}× <span>typical</span>`, r };
+// The strip above a timeline: for each column, how many rows are waiting there, on whom, and how many too long.
+// The column with the most waiting too long (then the most waiting) is marked as the bottleneck.
+export function strip(steps, rows, { link = "", label = "" } = {}) {
+  const col = steps.map(([k, l], i) => { const here = rows.filter((r) => r.at === i); return { k, l, i, n: here.length, late: here.filter((r) => r.wait?.late).length, who: [...new Set(here.flatMap((r) => [...(r.wait?.who || "")]))].sort(), oldest: Math.max(0, ...here.map((r) => (r.wait?.since ? days(r.wait.since) : 0))) }; });
+  const top = [...col].sort((a, b) => b.late - a.late || b.n - a.n || b.oldest - a.oldest)[0];
+  const neck = top && (top.late || top.n >= 2) ? top.k : "";
+  return `<ol class="tl-strip" style="--cols:${steps.length}"${label ? ` aria-label="${label}"` : ""}>${col.map((c) => {
+    const inner = `<span class="tl-s-l">${c.l}</span><strong class="tl-s-n">${c.n}</strong><span class="tl-s-d small">${c.n ? `${c.who.map((w) => `<span class="tl-w tl-w-${w}">${WHO[w]}</span>`).join("")}${c.late ? `<span class="tl-s-late">${c.late} <span>waiting too long</span></span>` : `<span class="muted"><span>longest</span> ${daysText(c.oldest)}</span>`}` : `<span class="muted">—</span>`}</span>${c.k === neck ? `<span class="tl-neck">Bottleneck</span>` : ""}`;
+    return `<li class="tl-s${c.n ? "" : " zero"}${c.late ? " late" : ""}${c.k === neck ? " neck" : ""}">${link ? `<a href="${link}?col=${c.i}" data-tl-col="${c.i}">${inner}</a>` : `<button type="button" data-tl-col="${c.i}" aria-pressed="false">${inner}</button>`}</li>`;
+  }).join("")}</ol>`;
 }
 
-// The verdict for one thing that is waiting, and the plain advice under it.
-function verdict(w, typ) {
-  const daysSo = w.dur ?? (w.since ? (Date.now() - t(w.since)) / DAY : 0);
-  const rem = w.reminders || [], last = rem.length ? t(rem[rem.length - 1].at) : null;
-  if (w.who.includes("H")) return { rank: 1, tone: daysSo > 5 ? "late" : daysSo > 2 ? "slow" : "you", label: "Your turn", advice: "Waiting on you, so no reminder goes out." };
-  const limit = Math.max(2 * (typ?.done ?? 1.5), 2);
-  if (last && Date.now() - last < 2 * DAY) return { rank: 2, tone: "slow", label: `<span>Reminded</span> ${short(rem[rem.length - 1].at)}`, advice: "Reminded recently. Give it a couple of days." };
-  if (daysSo > limit) return { rank: 0, tone: "late", label: "Nudge today", advice: rem.length >= 2 ? "Reminders have not worked yet. Try a personal message." : rem.length ? "Reminded once, no reply yet." : "No reminder sent yet." };
-  return { rank: 3, tone: "ok", label: "On track", advice: rem.length ? "" : "No reminder needed yet." };
+function cellHTML(c, label) {
+  if (!c) return `<span class="tl-c tl-future"><span class="visually-hidden">${label}</span><span class="visually-hidden">not reached yet</span></span>`;
+  if (c.stop) return `<span class="tl-c tl-stop"><span class="visually-hidden">${label}:</span>${icon("x", 14)}<span>${c.stop}</span>${c.at ? `<span class="tl-sub">${short(c.at)}</span>` : ""}</span>`;
+  if (c.done) return `<span class="tl-c tl-done"><span class="visually-hidden">${label}:</span>${icon("check", 14)}<span>${short(c.done)}</span>${c.text ? `<span class="tl-sub">${c.text}</span>` : ""}</span>`;
+  const n = c.since ? days(c.since) : null;
+  return `<span class="tl-c tl-now${c.late ? " late" : ""}"><span class="visually-hidden">${label}</span>${whoTag(c.who)}<strong>${c.text}</strong>${n != null && c.since ? `<span class="tl-sub">${c.late ? icon("clock", 13) : ""}<span>waiting</span> ${daysText(n)}</span>` : ""}</span>`;
 }
 
-const remChips = (list) => list.map((r) => `<span class="pg-chip" title="${e(r.title || "")}">${icon(r.emailed ? "mail" : "bell", 13)} ${short(r.at)}${r.emailed ? "" : ` <span class="visually-hidden">(shown on screen only)</span>`}</span>`).join("");
-
-function stepRow(s, typ, scale, tone = "") {
-  const c = compare(s, typ), barTone = c.tone || tone, w = (x) => `${Math.max(1.5, Math.min(100, (x / scale) * 100))}%`;
-  return `<div class="jc-row${s.waiting ? " waiting" : ""}">
-    <span class="jc-label">${whoDots(s.who)}<span class="stack" style="--gap:1px;min-width:0"><span class="jc-step">${s.label}</span><span class="small muted">${s.waiting ? `<span>since</span> ${short(s.from)}` : `${short(s.from)} → ${short(s.to)}`}${s.reminders.length && !s.waiting ? ` · ${s.reminders.length} ${s.reminders.length === 1 ? "<span>reminder</span>" : "<span>reminders</span>"}` : ""}</span></span></span>
-    <span class="jc-track ${barTone}"><span class="jc-fill" style="width:${w(s.dur)}"></span>${typ?.avg != null ? `<span class="jc-tick" style="left:${w(typ.avg)}" title="Typical"></span>` : ""}</span>
-    <span class="jc-val"><strong>${howLong(s.dur)}${s.waiting ? " <span>so far</span>" : ""}</strong><span class="small muted">${typ?.avg != null ? `<span>typical</span> ${howLong(typ.avg)}` : "<span>no typical time yet</span>"}</span></span>
-    <span class="jc-cmp">${c.text ? `<span class="jc-chip ${c.tone}">${c.text}</span>` : ""}</span>
+function table(steps, rows, head) {
+  return `<div class="tl-table" role="table" style="--cols:${steps.length}">
+    <div class="tl-row tl-head" role="row"><span role="columnheader">${head}</span>${steps.map(([, l]) => `<span role="columnheader">${l}</span>`).join("")}</div>
+    ${rows.map((r) => `<div class="tl-row${r.wait?.late ? " late" : ""}" role="row" data-at="${r.at}">${r.name}${steps.map(([k, l]) => `<span role="cell">${cellHTML(r.cells[k], l)}</span>`).join("")}</div>`).join("")}
   </div>`;
 }
 
-function card(kind, j, typical) {
-  const x = j.x, waits = j.steps.filter((s) => s.waiting), past = j.steps.filter((s) => !s.waiting);
-  const items = [...waits.map((s) => ({ ...s, v: verdict(s, typical[s.key]) })), ...j.extras.map((x_) => ({ ...x_, extra: true, reminders: [], v: verdict({ ...x_, reminders: [] }, null) }))].sort((a, b) => a.v.rank - b.v.rank);
-  const top = items[0]?.v;
-  const scale = Math.max(1 / 24, ...j.steps.map((s) => Math.max(s.dur, typical[s.key]?.avg || 0)));
-  const status = {
-    orgs: () => (x.status === "approved" ? "Approved" : x.status === "pending" ? "Waiting for review" : x.status === "changes_requested" ? "Asked for changes" : x.status === "suspended" ? "Suspended" : x.status),
-    needs: () => (x.status === "pending" ? "Waiting for review" : x.status === "open" ? "Live" : x.status === "draft" ? "Sent back for changes" : x.chosen_at ? "Filled" : "Closed without a match"),
-    pros: () => (x.closed_at ? "Closed" : x.review_status === "approved" ? "Approved" : x.review_status === "pending" ? "Waiting for review" : x.review_status === "changes_requested" ? "Asked for changes" : "Not sent yet"),
-    contribs: () => (x.status === "completed" ? "Handed over" : x.status === "ended" ? "Ended early" : x.status === "active" ? "In progress" : "Agreement to sign"),
-  }[kind]();
-  const title = { orgs: [x.name, `#admin-org/${x.id}`, "Open organisation"], needs: [x.title, `#need/${x.id}`, "Open need"], pros: [x.name, `#profile/${x.id}`, "Open profile"], contribs: [x.need, `#agreement/${x.id}`, "Open contribution"] }[kind];
-  const meta = {
-    orgs: () => [e(x.country || ""), `${x.needs} ${x.needs === 1 ? "<span>need</span>" : "<span>needs</span>"}`, x.last_sign_in ? `<span>last signed in</span> ${short(x.last_sign_in)}` : ""],
-    needs: () => [`<span data-no-i18n>${e(x.org || "")}</span>`, `${x.apps} ${x.apps === 1 ? "<span>application</span>" : "<span>applications</span>"}${x.apps_pending ? ` (${x.apps_pending} <span>not answered</span>)` : ""}`, x.deadline ? `<span>apply by</span> ${short(x.deadline)}` : ""],
-    pros: () => [e(x.country || ""), `${x.apps} ${x.apps === 1 ? "<span>application</span>" : "<span>applications</span>"}`, x.last_sign_in ? `<span>last signed in</span> ${short(x.last_sign_in)}` : ""],
-    contribs: () => [`<span data-no-i18n>${e(x.org || "")} · ${e(x.pro || "")}</span>`, firstCallText(x.first_call), Number(x.hours_logged) ? `${Number(x.hours_logged)} <span>hours logged</span>` : "", x.last_message_at ? `<span>last message</span> ${short(x.last_message_at)}` : ""],
-  }[kind]().filter(Boolean).join(" · ");
-  const slow = j.steps.some((s) => (compare(s, typical[s.key]).r || 0) > 1.5);
-  const whos = [...new Set(items.flatMap((i) => [...i.who]))];
-  const tone = top ? top.tone : "done", stateKey = !top ? "done" : top.rank <= 1 ? "todo" : "waiting";
-  const nowBlock = items.length ? `<div class="jc-now"><span class="jc-kicker">Waiting now</span>${items.map((i) => i.extra
-    ? `<div class="jc-extra">${whoDots(i.who)}<span><strong>${i.text}</strong>${i.since ? ` <span class="small muted">· <span>since</span> ${short(i.since)}</span>` : ""}</span></div>`
-    : `${stepRow(i, typical[i.key], scale, i.v.tone === "late" ? "late" : "")}<div class="jc-advice">${i.reminders.length ? `<span class="pg-rem">${remChips(i.reminders)}</span>` : ""}<span class="small">${i.v.advice}</span></div>`).join("")}</div>` : "";
-  const pastRows = past.map((s) => stepRow(s, typical[s.key], scale)).join("");
-  const needsLine = kind === "orgs" && j.needs.length ? `<p class="jc-needs small"><span class="muted">${j.needs.length === 1 ? "Need sent:" : "Needs sent:"}</span> ${j.needs.map((n) => `<a class="pg-chip" href="#need/${n.id}"><span data-no-i18n>${e(n.title)}</span> · ${short(n.at)}</a>`).join("")}</p>` : "";
-  const pastBlock = past.length ? (items.length
-    ? `<div class="jc-past"><span class="jc-kicker">How it got here</span>${pastRows}</div>`
-    : `<details class="jc-past"><summary>${past.length === 1 ? "Show the step" : `<span>Show the</span> ${past.length} <span>steps</span>`}</summary>${pastRows}</details>`) : "";
-  return `<article class="jc jc-${tone}" data-state="${stateKey}" data-who="${whos.join(" ")}" data-slow="${slow ? 1 : 0}">
-    <div class="jc-head"><div class="stack" style="--gap:2px;min-width:0"><a class="jc-title" href="${title[1]}" data-no-i18n>${e(title[0] || "")}</a><span class="small muted">${meta}</span></div>${top ? `<span class="jc-verdict ${top.tone}">${top.label}</span>` : pill(status, "")}</div>
-    ${top ? `<p class="small muted jc-status">${status}</p>` : ""}${nowBlock}${pastBlock}${needsLine}
-    <div class="jc-foot small">${j.loose.length ? `<span class="muted">${j.loose.length} ${j.loose.length === 1 ? "<span>other reminder</span>" : "<span>other reminders</span>"}:</span> <span class="pg-rem">${remChips(j.loose)}</span> · ` : ""}<a href="${title[1]}">${title[2]}</a></div>
-  </article>`;
+const reminderLine = (list) => { const r = (list || []).filter((x) => x.kind !== "id_check"); return r.length ? `<span class="tl-rem small muted">${icon("mail", 12)} ${r.length === 1 ? "<span>1 reminder</span>" : `${r.length} <span>reminders</span>`}, <span>last</span> ${short(r[r.length - 1].at)}</span>` : ""; };
+const nameCell = (href, title, sub, rem) => `<span class="tl-name" role="rowheader"><a href="${href}" data-no-i18n>${e(title || "")}</a><span class="small muted" data-no-i18n>${sub}</span>${rem || ""}</span>`;
+
+export async function loadTimeline() {
+  const [d, firstCalls, declined] = await Promise.all([
+    result(db.rpc("admin_progress")),
+    result(db.rpc("admin_first_calls")).catch(() => []),
+    result(db.from("needs").select("id,declined_at").not("declined_at", "is", null)).catch(() => []),
+  ]);
+  const dec = Object.fromEntries((declined || []).map((x) => [x.id, x.declined_at]));
+  return { d, work: workRows(d, firstCalls || [], dec), join: joinRows(d), strip: (rows) => strip(WORK, rows, { link: "#admin-progress", label: "Needs and contributions" }) };
 }
 
 export async function progress() {
-  if (!state.isAdmin) return { title: "Progress", html: `<div class="wrap page-head">${eyebrow("Admin")}<h1>Administrators only</h1></div>` };
-  const [d, firstCalls] = await Promise.all([result(db.rpc("admin_progress")), result(db.rpc("admin_first_calls")).catch(() => [])]);
-  for (const c of d.contribs || []) c.first_call = (firstCalls || []).find((f) => f.engagement_id === c.id) || null;
-  const { out, typical } = journeys(d);
-  const rank = (j) => { const items = [...j.steps.filter((s) => s.waiting).map((s) => verdict(s, typical[s.key])), ...j.extras.map((x) => verdict({ ...x, reminders: [] }, null))]; return items.length ? Math.min(...items.map((v) => v.rank)) : 9; };
-  const oldest = (j) => Math.max(0, ...j.steps.filter((s) => s.waiting).map((s) => s.dur));
-  for (const k of Object.keys(out)) out[k].sort((a, b) => rank(a) - rank(b) || oldest(b) - oldest(a));
-  const html_ = Object.fromEntries(VIEWS.map(([k]) => [k, out[k].map((j) => card(k, j, typical)).join("")]));
-  const todo = (k) => out[k].filter((j) => rank(j) <= 1).length;
-
-  // Synthesis: the typical time for every step, grouped as the cards are.
-  const rowsAll = Object.keys(STEPS).map((k) => typical[k]), max = Math.max(1, ...rowsAll.map((x) => x.avg || 0));
-  const slowestKey = Object.keys(STEPS).reduce((m, k) => ((typical[k].avg || 0) > (typical[m].avg || 0) ? k : m), "o_signup");
-  // Tiles: how many cards have something waiting on each side; a click filters the cards below.
-  const waitingOn = (L) => Object.values(out).flat().filter((j) => j.steps.some((s) => s.waiting && s.who.includes(L)) || j.extras.some((x) => x.who.includes(L)));
-  const lateOn = (L) => waitingOn(L).filter((j) => rank(j) === 0 || (L === "H" && j.steps.some((s) => s.waiting && s.who === "H" && s.dur > 5))).length;
-  const tile = (L, label) => { const n = waitingOn(L).length, late = lateOn(L); return `<button type="button" class="pg-tile ${late ? "red" : ""}" data-pg-who="${L}" aria-pressed="false"><strong>${n}</strong><span class="pg-tile-who">${whoDots(L)}<span>${label}</span></span><span class="small">${n ? (late ? `${late} <span>to act on today</span>` : "<span>Nothing overdue</span>") : "<span>Nothing waiting</span>"}</span><span class="pg-tile-go small">${n ? "Show them" : ""}</span></button>`; };
-  const active = d.contribs.filter((c) => ["awaiting_signatures", "active"].includes(c.status));
-  const legend = `<span class="pg-legend"><span class="small muted">Whose turn:</span>${Object.keys(WHO_LETTER).map((k) => `<span class="pg-legend-item">${whoDots(k)}<span class="small">${WHO_LETTER[k]}</span></span>`).join("")}</span>`;
-
+  if (!state.isAdmin) return { title: "Timeline", html: `<div class="wrap page-head">${eyebrow("Admin")}<h1>Administrators only</h1></div>` };
+  const { d, work, join } = await loadTimeline();
+  const active = work.filter((r) => r.at >= 0), finished = work.filter((r) => r.done), stopped = work.filter((r) => r.at < 0 && !r.done);
+  const named = (r) => ({ ...r, name: nameCell(r.c ? `#agreement/${r.c.id}` : `#need/${r.n.id}`, r.n.title, e([r.n.org, r.c?.pro].filter(Boolean).join(" · ")), reminderLine([...(r.n.reminders || []), ...(r.c?.reminders || [])].sort((a, b) => t(a.at) - t(b.at)))) });
+  const orgNamed = (r) => ({ ...r, name: nameCell(`#admin-org/${r.x.id}`, r.x.name, e(r.x.country || ""), reminderLine(r.x.reminders)) });
+  const proNamed = (r) => ({ ...r, name: nameCell(`#profile/${r.x.id}`, r.x.name, e(r.x.country || ""), reminderLine(r.x.reminders)) });
+  const joinOrgs = join.orgs.filter((r) => !r.done), joinPros = join.pros.filter((r) => !r.done);
+  const fold = (rows, steps, head, label) => (rows.length ? `<details class="tl-fold"><summary>${label} <span class="muted">(${rows.length})</span></summary>${table(steps, rows, head)}</details>` : "");
+  const key = `<p class="tl-key small"><span class="tl-c tl-done">${icon("check", 13)}<span>date it happened</span></span><span class="tl-c tl-now"><span>waiting now, and on whom</span></span><span class="tl-c tl-now late">${icon("clock", 13)}<span>waiting too long</span></span><span class="tl-c tl-future"></span><span>not reached yet</span></p>`;
+  const section = (id, h, intro, steps, rows, head, extra = "") => `<section class="card stack tl-sec" style="--gap:16px" id="${id}" data-tl>
+      <div class="stack" style="--gap:4px"><h2 style="font-size:1.6rem">${h}</h2><p class="small muted" style="max-width:none">${intro}</p></div>
+      ${strip(steps, rows, { label: h })}
+      <p class="small muted tl-filter-note" hidden><span>Showing one step only.</span> <button type="button" class="link-btn small" data-tl-all>Show all</button></p>
+      ${rows.length ? table(steps, rows, head) : `<p class="small muted">Nothing waiting here.</p>`}
+      ${extra}
+    </section>`;
   const html = `<div class="wrap" style="padding-block:var(--page-top) var(--section-gap)"><div class="stack" style="--gap:28px">
     ${back("Back to admin", "#admin")}
-    <div class="stack" style="--gap:10px">${eyebrow("Admin")}<h1 style="font-size:clamp(2.2rem,4vw,3.4rem)">Progress and bottlenecks</h1><p class="lead" style="max-width:none">How long each step takes, where every organisation, need, professional and contribution is, whose turn it is, and the reminders already sent.</p><p class="small muted"><span>Updated</span> ${date(d.generated_at, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</p></div>
-    <div class="pg-tiles">${tile("H", "waiting on Handova")}${tile("O", "waiting on organisations")}${tile("P", "waiting on professionals")}<a class="pg-tile" href="#admin-list/people?show=unfinished"><strong>${d.signups.length}</strong><span>unfinished sign-ups</span><span class="small">Accounts with nothing set up yet</span><span class="pg-tile-go small">${d.signups.length ? "See them" : ""}</span></a><button type="button" class="pg-tile" data-pg-goto="contribs"><strong>${active.length}</strong><span>contributions in progress</span><span class="small">${d.contribs.filter((c) => c.status === "completed").length} <span>handed over so far</span></span><span class="pg-tile-go small">${d.contribs.length ? "See them" : ""}</span></button></div>
-    <section class="card stack" style="--gap:14px"><div class="row between" style="align-items:baseline;flex-wrap:wrap;gap:10px"><h2 style="font-size:1.6rem">Where the journey slows down</h2>${legend}</div><p class="small muted">Average time each step takes, in the order things happen; in brackets, how many were counted. Steps still waiting count up to today, so this updates every day. The longest bar is the bottleneck.</p>
-      ${VIEWS.map(([k, group, keys]) => `<div class="pg-bars"><h3 class="pg-bars-h"><a href="#pg-one" data-pg-goto="${k}">${group}</a></h3>${keys.map((key) => { const x = typical[key]; return `<div class="pg-bar${key === slowestKey && x.avg ? " slow" : ""}"><span class="pg-bar-label"><span class="pg-letters">${whoDots(STEPS[key][1])}</span><span>${STEPS[key][0]}</span></span><span class="pg-bar-track"><span style="width:${x.avg == null ? 0 : Math.max(3, (x.avg / max) * 100)}%"></span></span><span class="pg-bar-val">${x.avg == null ? `<span class="small muted" style="font-weight:400">no data yet</span>` : `${howLong(x.avg)} <span class="small muted" style="font-weight:400">(${x.n})</span>`}</span></div>`; }).join("")}</div>`).join("")}</section>
-    <section class="stack" style="--gap:16px" id="pg-one"><div class="stack" style="--gap:6px"><h2 style="font-size:1.6rem">One by one</h2><p class="small muted" style="max-width:none">The same steps, for each one. At the top of each card: what it is waiting on now, for how long, and the reminders already sent. Below: the steps it has reached. The bar is its own time; the black line is the typical time.</p></div>
-      <div class="pg-tabs" role="tablist">${VIEWS.map(([k, l], i) => `<button type="button" role="tab" class="pg-tab" data-pg-tab="${k}" aria-selected="${i === 0}">${l} <span class="muted">(${out[k].length})</span>${todo(k) ? ` <span class="pg-todo" title="To do today">${todo(k)}</span>` : ""}</button>`).join("")}</div>
-      <div class="pg-filters" role="group" aria-label="Filter"><span class="small muted">Whose turn</span>${[["all", "Anyone"], ["H", "Handova"], ["O", "Organisation"], ["P", "Professional"]].map(([k, l], i) => `<button type="button" class="pg-tab" data-pg-who="${k}" aria-pressed="${i === 0}">${k === "all" ? "" : whoDots(k)}<span>${l}</span></button>`).join("")}<span class="pg-sep" aria-hidden="true"></span><span class="small muted">Show</span>${[["all", "All"], ["todo", "To do today"], ["waiting", "Waiting"], ["slow", "Slower than typical"], ["done", "Nothing waiting"]].map(([k, l], i) => `<button type="button" class="pg-tab" data-pg-show="${k}" aria-pressed="${i === 0}">${l} <span class="muted" data-pg-n="${k}"></span></button>`).join("")}</div>
-      <div class="pg-key small"><span><span class="jc-key-bar"></span> <span>its own time</span></span><span><span class="jc-key-tick"></span> <span>typical time</span></span><span><span class="jc-key-bar waiting"></span> <span>still waiting, counts up to today</span></span><span>${icon("mail", 13)} <span>reminder emailed</span></span><span>${icon("bell", 13)} <span>reminder on screen only</span></span></div>
-      ${VIEWS.map(([k], i) => `<div data-pg-panel="${k}" class="stack" style="--gap:12px"${i ? " hidden" : ""}>${html_[k] || ""}<p class="small muted" data-pg-none hidden>Nothing matches this filter.</p></div>`).join("")}
-    </section>
+    <div class="stack" style="--gap:10px">${eyebrow("Admin")}<h1 style="font-size:clamp(2.2rem,4vw,3.4rem)">Timeline</h1><p class="lead" style="max-width:none">Where every need and contribution is, from sending the need to the endorsement. One row each: the date of every step done, and the step it is waiting at, on whom and for how long.</p><p class="small muted"><span>Updated</span> ${date(d.generated_at, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</p></div>
+    ${key}
+    ${section("tl-work", "Needs and contributions", "The numbers above each column count the rows waiting at that step. Click one to see only those.", WORK, active.map(named), "Need", `${fold(finished.map(named), WORK, "Need", "Finished and endorsed")}${fold(stopped.map(named), WORK, "Need", "Stopped: rejected, closed or ended early")}`)}
+    ${section("tl-orgs", "Organisations joining", "From signing up to sending their first need. Organisations that have sent a need are on the timeline above.", ORG_STEPS, joinOrgs.map(orgNamed), "Organisation")}
+    ${section("tl-pros", "Professionals joining", "From signing up to their first application.", PRO_STEPS, joinPros.map(proNamed), "Professional", d.signups.length ? `<p class="small"><a href="#admin-list/people?show=unfinished">${d.signups.length} ${d.signups.length === 1 ? "<span>more account signed up but has not started a profile or organisation</span>" : "<span>more accounts signed up but have not started a profile or organisation</span>"}</a></p>` : "")}
   </div></div>`;
-
   const after = () => {
-    let tab = "orgs", who = "all", show = "all";
-    const panel = () => document.querySelector(`[data-pg-panel="${tab}"]`);
-    const apply = () => {
-      const cards = [...(panel()?.querySelectorAll(".jc") || [])];
-      const okWho = (c) => who === "all" || c.dataset.who.split(" ").includes(who);
-      const okShow = (c, s) => s === "all" || (s === "todo" ? c.dataset.state === "todo" : s === "waiting" ? c.dataset.state !== "done" : s === "slow" ? c.dataset.slow === "1" : c.dataset.state === "done");
-      let n = 0; cards.forEach((c) => { const ok = okWho(c) && okShow(c, show); c.hidden = !ok; if (ok) n++; });
-      document.querySelectorAll("[data-pg-n]").forEach((s) => { s.textContent = cards.filter((c) => okWho(c) && okShow(c, s.dataset.pgN)).length; });
-      const none = panel()?.querySelector("[data-pg-none]"); if (none) none.hidden = n > 0;
-      document.querySelectorAll(".pg-filters [data-pg-who]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.pgWho === who)));
-      document.querySelectorAll(".pg-tile[data-pg-who]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.pgWho === who)));
-      document.querySelectorAll("[data-pg-show]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.pgShow === show)));
-    };
-    const setTab = (k) => {
-      tab = k;
-      document.querySelectorAll("[data-pg-tab]").forEach((x) => x.setAttribute("aria-selected", String(x.dataset.pgTab === k)));
-      document.querySelectorAll("[data-pg-panel]").forEach((p) => { p.hidden = p.dataset.pgPanel !== k; });
-      apply();
-    };
-    const toSection = () => document.getElementById("pg-one")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    document.querySelectorAll("[data-pg-tab]").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.pgTab)));
-    document.querySelectorAll(".pg-filters [data-pg-who]").forEach((b) => b.addEventListener("click", () => { who = b.dataset.pgWho; apply(); }));
-    document.querySelectorAll("[data-pg-show]").forEach((b) => b.addEventListener("click", () => { show = b.dataset.pgShow; apply(); }));
-    // A tile shows what is waiting on that side: the first view with something waiting on it.
-    document.querySelectorAll(".pg-tile[data-pg-who]").forEach((b) => b.addEventListener("click", () => {
-      const L = b.dataset.pgWho;
-      if (who === L) { who = "all"; show = "all"; setTab(tab); return; }
-      who = L; show = "waiting";
-      const first = VIEWS.map(([k]) => k).find((k) => [...document.querySelectorAll(`[data-pg-panel="${k}"] .jc`)].some((c) => c.dataset.state !== "done" && c.dataset.who.split(" ").includes(L)));
-      setTab(first || tab); toSection();
-    }));
-    document.querySelectorAll("[data-pg-goto]").forEach((b) => b.addEventListener("click", (ev) => { ev.preventDefault(); who = "all"; show = "all"; setTab(b.dataset.pgGoto); toSection(); }));
-    apply();
+    document.querySelectorAll("[data-tl]").forEach((sec) => {
+      // Opened from a column on the admin page: show that step only.
+      const asked = sec.id === "tl-work" ? new URLSearchParams(location.hash.split("?")[1] || "").get("col") : null;
+      let on = asked != null && sec.querySelector(`[data-at="${asked}"]`) ? asked : null;
+      const apply = () => {
+        sec.querySelectorAll(".tl-table:not(details .tl-table) .tl-row:not(.tl-head)").forEach((r) => { r.hidden = on != null && r.dataset.at !== on; });
+        sec.querySelectorAll("[data-tl-col]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tlCol === on)));
+        sec.querySelector(".tl-filter-note").hidden = on == null;
+      };
+      sec.querySelectorAll("button[data-tl-col]").forEach((b) => b.addEventListener("click", () => { on = on === b.dataset.tlCol ? null : b.dataset.tlCol; apply(); }));
+      sec.querySelector("[data-tl-all]")?.addEventListener("click", () => { on = null; apply(); });
+      if (on != null) apply();
+    });
   };
-  return { title: "Progress and bottlenecks", html, after };
+  return { title: "Timeline", html, after };
 }
