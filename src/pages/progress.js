@@ -11,7 +11,8 @@ import { date } from "../utils.js";
 
 const DAY = 864e5;
 // Dates come as ISO strings or as "2026-11-11 03:43:47.8+00" from text columns.
-const t = (x) => (x ? new Date(String(x).replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00")).getTime() : null);
+// A plain date ("2026-11-30") stays as it is: only a time can carry a "+00" offset.
+const t = (x) => (x ? new Date(String(x).replace(" ", "T").replace(/(\d\d:\d\d[\d:.]*)([+-]\d\d)$/, "$1$2:00")).getTime() : null);
 const short = (d) => (d ? date(d, { day: "numeric", month: "short" }) : "");
 const days = (from) => Math.max(0, Math.floor((Date.now() - t(from)) / DAY));
 const daysText = (n) => (n < 1 ? "<span>today</span>" : n === 1 ? "<span>1 day</span>" : `${n} <span>days</span>`);
