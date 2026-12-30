@@ -30,7 +30,7 @@ function seed() {
   };
 }
 // Tables added after the first mock: older saved mock databases get them empty.
-const LATER = ["universities", "university_interests", "need_safety_notes", "id_consents", "id_video_requests", "user_suspensions", "removed_identities", "report_cases", "user_settings", "user_private", "survey_responses", "agreement_signatures", "id_verifications", "contribution_signatures", "completion_private", "admin_actions", "account_deletion_authorizations", "organisation_changes", "organisation_suggestions", "terms_acceptances", "client_errors", "report_case_versions", "integrity_signal_checks", "org_member_invites", "meetings"];
+const LATER = ["universities", "university_interests", "need_safety_notes", "id_consents", "id_video_requests", "user_suspensions", "removed_identities", "report_cases", "user_settings", "user_private", "survey_responses", "agreement_signatures", "id_verifications", "contribution_signatures", "completion_private", "admin_actions", "account_deletion_authorizations", "organisation_changes", "organisation_suggestions", "terms_acceptances", "client_errors", "report_case_versions", "integrity_signal_checks", "org_member_invites", "meetings", "hub_issues"];
 const load = () => { let d; try { d = JSON.parse(localStorage.getItem(KEY)) || seed(); } catch { d = seed(); } for (const t of LATER) d[t] ||= []; return d; };
 let D = load();
 const save = () => localStorage.setItem(KEY, JSON.stringify(D));
@@ -133,7 +133,7 @@ function visible(table, r) {
     case "saved_needs": case "notifications": case "user_settings": case "user_private": return own(r.user_id) || (table === "user_private" && admin);
     case "agreement_signatures": case "id_verifications": return own(r.user_id) || admin;
     case "contribution_signatures": return own(r.user_id) || isMember(r.organisation_id) || admin || D.engagements.some((e) => e.id === r.engagement_id && own(e.user_id));
-    case "completion_private": case "admin_actions": case "survey_responses": case "universities": case "university_interests": return admin;
+    case "completion_private": case "admin_actions": case "hub_issues": case "survey_responses": case "universities": case "university_interests": return admin;
     case "app_settings": return true;
     case "organisation_changes": return isMember(r.organisation_id) || admin;
     case "organisation_suggestions": return isMember(r.organisation_id) || admin;
@@ -318,6 +318,10 @@ function insertRow(t, v) {
     notifyAdmins("report", v.reason === "exploitation" ? "Urgent: sexual exploitation or abuse reported" : v.reason === "safety" ? "Urgent: safety or safeguarding concern reported" : "New concern reported", `${v.reason} · ${v.target_type}`, "#admin");
     notify(u, "report_received", "We received your report", `Thank you. Our safeguarding lead reads every report and will contact you if we need more information. Reference ${String(row.id).slice(0, 8).toUpperCase()}.`, "#report");
   }
+  if (t === "hub_issues") {
+    if (!isAdmin(u)) RLS();
+    Object.assign(row, { no: v.no || Math.max(0, ...D.hub_issues.map((x) => x.no)) + 1, closed_at: null, closed_note: "", updated_at: now(), actions: v.actions || [], sources: v.sources || [], evidence: v.evidence || "", raised_by: v.raised_by || "" });
+  }
   if (t === "saved_needs") delete row.id;
   D[t].push(row);
   return row;
@@ -386,6 +390,7 @@ function updateRow(t, r, v) {
     if (old.status === "changes_requested" && r.status === "changes_requested" && !isAdmin()) { r.status = "pending"; notifyAdmins("org_review", "Organisation updated and ready for review", r.name, "#admin"); }
   }
   else if (t === "notifications") { if (r.user_id !== u) fail("permission", "42501"); Object.assign(r, { read_at: v.read_at }); }
+  else if (t === "hub_issues") Object.assign(r, v, { updated_at: now() }); // only admins see the rows, so only they get here
   else fail("permission denied", "42501");
 }
 

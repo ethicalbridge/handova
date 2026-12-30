@@ -42,6 +42,8 @@ Vanilla ES modules, no framework. `src/` is bundled by esbuild into `app.js`, wh
 | `src/pages/workspace.js` | Professional and organisation workspaces, need form, invite and report dialogs |
 | `src/pages/engagement.js` | Contribution agreement, time log, conversations |
 | `src/pages/admin.js` | Notifications and admin review |
+| `src/pages/hub.js` | The admin hub: the menu on the left around every admin page. A new tool needs a route in `src/app.js` and one line in `TOOLS` |
+| `src/pages/issues.js` | Issue tracker and risk plan. Its content lives only in the `hub_issues` table (admins only): never commit it, this repository is public |
 | `src/pages/legal.js` | Privacy, terms, cookies, working responsibly, report a concern |
 | `src/examples.js` | Clearly labelled example needs and the Maria Lopez example CV, shown only when there is no real data |
 | `supabase/migrations/` | The complete database: tables, row-level security, triggers and server functions |
