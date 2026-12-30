@@ -320,7 +320,8 @@ function insertRow(t, v) {
   }
   if (t === "hub_issues") {
     if (!isAdmin(u)) RLS();
-    Object.assign(row, { no: v.no || Math.max(0, ...D.hub_issues.map((x) => x.no)) + 1, closed_at: null, closed_note: "", updated_at: now(), actions: v.actions || [], sources: v.sources || [], evidence: v.evidence || "", raised_by: v.raised_by || "" });
+    const base = { type: "Issue", happening: "", impact_text: "", gross_impact: 3, gross_likelihood: 3, mitigation_existing: "", net_impact: 3, net_likelihood: 3, actions: [], owner: "Founder", confirm_professional: false, raised_by: "", evidence: "", sources: [], notes: "", closed_at: null };
+    Object.assign(row, base, v, { no: Math.max(0, ...D.hub_issues.map((x) => x.no)) + 1, updated_at: now() });
   }
   if (t === "saved_needs") delete row.id;
   D[t].push(row);

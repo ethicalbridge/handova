@@ -342,32 +342,48 @@ test("the admin hub: lists, reports, timeline and issue tracker in the left menu
     await expect(page.locator("#main h1")).toHaveText(title);
     await expect(nav.locator("[aria-current]")).toHaveText(name);
   }
-  // Add an issue with one action point.
-  await page.locator("[data-action=issue-new]").click();
-  const form = page.locator("form[data-form=issue]");
-  await form.locator("[name=title]").fill("A made-up issue for the test");
-  await form.locator("[name=gross_impact]").selectOption("4");
-  await form.locator("[name=gross_likelihood]").selectOption("4");
-  await form.locator("[name=net_impact]").selectOption("4");
-  await form.locator("[name=net_likelihood]").selectOption("3");
-  await form.locator("[name=a_text]").fill("Do the first thing");
-  await form.locator("[name=a_due]").fill("2027-01-15");
-  await form.locator("[type=submit]").click();
-  const risk = page.locator(".it-risk");
-  await expect(risk).toContainText("A made-up issue for the test");
-  await expect(risk.locator(".it-shift .it-critical")).toContainText("20");
-  await expect(risk.locator(".it-shift .it-high")).toContainText("16");
-  // Its action point: done, and still done after a reload.
-  await page.goto("/#admin-issues/actions?level=High");
-  await page.locator("select.it-status").selectOption("Complete");
-  await expect(toast(page)).toContainText("Every action is done");
+  // Quick add, then every field in the side panel.
+  await page.goto("/#admin-issues/list");
+  await page.locator("[data-quick] [name=title]").fill("A made-up issue for the test");
+  await page.locator("[data-quick] button").click();
+  await page.locator(".it-news [data-do=edit]").click();
+  const panel = page.locator(".it-panel");
+  for (const [name, value] of [["gross_impact", 4], ["gross_likelihood", 4], ["net_impact", 4], ["net_likelihood", 3]]) await panel.locator(`[name=${name}][value="${value}"]`).check();
+  await panel.getByRole("button", { name: "Save changes" }).click();
+  await expect(panel).toHaveCount(0);
+  await page.locator("[data-tab=high]").click();
+  const card = page.locator(".it-issue");
+  await expect(card).toContainText("A made-up issue for the test");
+  // An action: added, reworded where it is, done; still done after a reload.
+  await card.locator("[data-do=add]").click();
+  await card.locator("[data-add] [name=text]").fill("Do the first thing");
+  await card.locator("[data-add] .btn").click();
+  await card.locator(".it-text").fill("Do the very first thing");
+  await card.locator(".it-text").press("Enter");
+  await expect(toast(page)).toContainText("Saved");
+  await card.locator("input[type=checkbox]").check();
+  await expect(card).toContainText("100%");
+  await page.waitForTimeout(300);
+  await page.goto("/#admin-issues/list?open=1");
   await page.reload();
-  await expect(page.locator("select.it-status")).toHaveValue("Complete");
-  await page.locator("[data-action=issue-close]").click();
-  await page.locator("form[data-form=issue-close] [type=submit]").click();
-  await expect(page.locator(".it-card")).toHaveCount(0);
-  await page.goto("/#admin-issues/closed");
-  await expect(page.locator("#main")).toContainText("A made-up issue for the test");
+  await expect(card.locator(".it-text")).toHaveValue("Do the very first thing");
+  await expect(card.locator("input[type=checkbox]")).toBeChecked();
+  // The risk plan: its square in the matrix, before and today; a new score moves it.
+  await page.goto("/#admin-issues/risks");
+  await expect(page.locator('[data-cell="4,3"]')).toHaveText("1");
+  await page.locator('[data-when=gross]').click();
+  await expect(page.locator('[data-cell="4,4"]')).toHaveText("1");
+  await page.locator('.it-plan [data-score=net_likelihood]').selectOption("1");
+  await page.locator('[data-when=net]').click();
+  await expect(page.locator('[data-cell="4,1"]')).toHaveText("1");
+  // Closed, then deleted.
+  await page.goto("/#admin-issues/list?open=1");
+  await card.locator("[data-do=toggle]").click();
+  await page.locator(".it-news [data-do=follow]").click();
+  await expect(card).toContainText("Closed on");
+  await card.locator("[data-do=delete]").click();
+  await page.locator(".it-ask [data-yes]").click();
+  await expect(card).toHaveCount(0);
   // Nobody else can open it.
   await signOut(page);
   await signIn(page, "org@example.test");
