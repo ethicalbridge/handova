@@ -1,215 +1,275 @@
-// Handova only: the issue tracker and risk management plan (30 Dec 2026), the hub version of the Julimapea workbook.
-// An issue is already true and is being dealt with; a risk could happen. Each has two scores (before doing anything and
-// today) and up to ten action points. The level of today decides where it shows, so nothing has to be moved by hand.
+// Handova only: the issue tracker and risk management plan. Same tool as the Julimapea hub (30 Dec 2026): a dashboard,
+// the issues as cards edited where they are, the risk plan with its matrix, and how to score.
+// An issue is true today; a risk could happen. Each has two scores (before doing anything, and today).
 // Private: the content lives only in the database table hub_issues (admins only), never in this public repository.
-import { db, state, result, e, openDialog, closeDialog, toast, go, withForm, val, errorMessage } from "../core.js";
-import { icon, eyebrow, empty, pill, field, select, formEnd } from "../ui.js";
-import { date, safeURL, today } from "../utils.js";
+// Changes show at once and are saved one after another; if one can't be saved, the item goes back to how it was.
+import { db, state, result, e, toast, errorMessage } from "../core.js";
+import { icon, eyebrow } from "../ui.js";
+import { safeURL } from "../utils.js";
+import { locale } from "../i18n.js";
 
 export const CATEGORIES = ["Legal & contracts", "Data protection", "Safeguarding", "Volunteering & fair work", "Organisations & vetting", "Professionals & identity", "Quality of the work", "Fraud & corruption", "Platform & technology", "Finance & tax", "Governance & capacity", "Brand & communications"];
-const RESPONSIBLE = ["Founder", "Lawyer", "Accountant", "Website", "Organisation", "Ally"];
+const OWNERS = ["Founder", "Lawyer", "Accountant", "Website", "Organisation", "Ally"];
 const STATUSES = ["Not started", "Ongoing", "Complete"];
-const LEVELS = ["Critical", "High", "Medium", "Low", "Negligible"];
-const VIEWS = [["", "Overview"], ["actions", "Action points"], ["risks", "Risk plan"], ["closed", "Closed"], ["guidance", "Guidance"]];
+const LEVELS = { critical: ["Critical", "20 to 30"], high: ["High", "15 to 19"], medium: ["Medium", "10 to 14"], low: ["Low", "5 to 9"], negligible: ["Negligible", "0 to 4"] };
+const SHOWN = ["critical", "high", "medium", "low"];
+const TABS = [["", "Dashboard"], ["list", "Issues"], ["risks", "Risk plan"], ["guidance", "How to score"]];
+const STEPS = [1, 2, 3, 4, 5];
 const MAX_ACTIONS = 10;
 
-// ---------- working out scores, levels and progress ----------
+// ---------- the rules ----------
+/** Impact counts twice: (impact × likelihood) + impact. */
 export const score = (impact, likelihood) => impact * likelihood + impact;
-export const levelOf = (n) => (n >= 20 ? "Critical" : n >= 15 ? "High" : n >= 10 ? "Medium" : n >= 5 ? "Low" : "Negligible");
-const gross = (x) => score(x.gross_impact, x.gross_likelihood);
-const net = (x) => score(x.net_impact, x.net_likelihood);
-export const progressOf = (x) => { const a = x.actions || []; return a.length ? a.filter((k) => k.status === "Complete").length / a.length : 0; };
-const pct = (n) => `${Math.round(n * 100)}%`;
-const isLate = (a) => a.status !== "Complete" && a.due && a.due < today();
-const levelTag = (l, n) => `<span class="it-level it-${l.toLowerCase()}"><span>${l}</span>${n == null ? "" : ` <b>${n}</b>`}</span>`;
+export const level = (n) => (n >= 20 ? "critical" : n >= 15 ? "high" : n >= 10 ? "medium" : n >= 5 ? "low" : "negligible");
+const points = (x, when) => score(x[`${when}_impact`], x[`${when}_likelihood`]);
+const net = (x) => points(x, "net");
+// Negligible items are shown with the low ones, so nothing open is ever out of sight.
+const tabOf = (x) => (x.closed_at ? "closed" : level(net(x)) === "negligible" ? "low" : level(net(x)));
+const today = () => new Date().toLocaleDateString("sv-SE");
+const late = (a) => a.status !== "Complete" && !!a.due && a.due < today();
+const share = (list) => (list.length ? list.filter((a) => a.status === "Complete").length / list.length : 0);
+const pct = (p) => `${Math.round(p * 100)}%`;
+const day = (v) => (v ? new Date(`${String(v).slice(0, 10)}T12:00:00`).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" }) : "<span>No date</span>");
+
+// ---------- small parts ----------
+const tag = (n) => `<span class="it-level it-${level(n)}"><span>${LEVELS[level(n)][0]}</span> <i>${n}</i></span>`;
 const bar = (p) => `<span class="it-bar" role="img" aria-label="${pct(p)}"><i style="width:${pct(p)}"></i></span>`;
+const donePart = (p) => `<span>${pct(p)} <span>done</span></span>`;
+const options = (list, value) => (value && !list.includes(value) ? [value, ...list] : list).map((v) => `<option value="${e(v)}"${String(v) === String(value) ? " selected" : ""}>${e(v)}</option>`).join("");
+const kindName = (x) => (x.type === "Issue" ? "Issue: true today" : "Risk: could happen");
+const scores = (x, when) => `<span class="it-scores">${tag(points(x, when))}${[["impact", "Impact"], ["likelihood", "Likelihood"]].map(([k, l]) => `<label><span>${l}</span><select data-score="${when}_${k}" data-id="${x.id}" data-k="${when}${k}${x.id}">${options(STEPS, x[`${when}_${k}`])}</select></label>`).join("")}</span>`;
 
-let cache = [];
-const load = async () => (cache = await result(db.from("hub_issues").select("*").order("no")));
-const find = (id) => cache.find((x) => x.id === id);
+// ---------- the data on screen, and saving ----------
+let items = [], saved = new Map(), queue = Promise.resolve(), root = null, view = "";
+let ui = {};
+const fresh = () => ({ tab: "overview", category: "", type: "", when: "net", cell: null, adding: "", news: "" });
+const find = (id) => items.find((x) => x.id === id);
+const put = (x) => { items = items.map((o) => (o.id === x.id ? x : o)); };
 
-export async function issues(view = "", params = new URLSearchParams()) {
+// `change` gets the item and returns the fields to save. Another tab's change is never overwritten: the save only goes
+// through if the item is still the one this page last read.
+function save(id, change, redraw = true) {
+  const before = find(id);
+  put({ ...before, ...change(before) });
+  if (redraw) draw();
+  const work = queue.then(async () => {
+    const base = saved.get(id), fields = change(base);
+    const rows = await result(db.from("hub_issues").update(fields).eq("id", id).eq("updated_at", base.updated_at).select());
+    if (!rows.length) throw Error("This item was changed in another tab. Reload the page and try again.");
+    saved.set(id, rows[0]);
+    put({ ...find(id), updated_at: rows[0].updated_at });
+    return rows[0];
+  }).catch((err) => { put(saved.get(id)); draw(); toast(errorMessage(err), true); return null; });
+  queue = work;
+  return work;
+}
+const saveAction = (id, i, fields, redraw) => save(id, (x) => ({ actions: x.actions.map((a, k) => (k === i ? { ...a, ...fields } : a)) }), redraw);
+async function add(fields) {
+  try {
+    const row = await result(db.from("hub_issues").insert(fields).select().single());
+    items = [row, ...items]; saved.set(row.id, row);
+    return row;
+  } catch (err) { toast(errorMessage(err), true); return null; }
+}
+async function remove(id) {
+  try { await queue; await result(db.from("hub_issues").delete().eq("id", id)); items = items.filter((x) => x.id !== id); saved.delete(id); draw(); toast("Deleted."); return true; }
+  catch (err) { toast(errorMessage(err), true); return false; }
+}
+
+// ---------- the page ----------
+export async function issues(tab = "", params = new URLSearchParams()) {
   if (!state.user) return { redirect: "#signin?next=%23admin-issues" };
   if (!state.isAdmin) return { title: "Admin", html: `<div class="wrap page-head">${eyebrow("Admin")}<h1>Administrators only</h1></div>` };
-  if (!VIEWS.some(([k]) => k === view)) return { redirect: "#admin-issues" };
-  const all = await load();
-  const open = all.filter((x) => !x.closed_at).sort((a, b) => net(b) - net(a) || a.no - b.no);
-  const closed = all.filter((x) => x.closed_at).sort((a, b) => (a.closed_at < b.closed_at ? 1 : -1));
-  const body = view === "actions" ? actionsView(open, params) : view === "risks" ? risksView(open, params) : view === "closed" ? closedView(closed) : view === "guidance" ? guidance() : overview(open, closed);
-  const updated = all.map((x) => x.updated_at).sort().pop();
-  const html = `<div class="wrap" style="padding-block:var(--page-top) var(--section-gap)"><div class="stack" style="--gap:24px">
-    <div class="row between it-top"><div>${eyebrow("Admin hub")}<h1 style="font-size:clamp(2.2rem,4vw,3.4rem)">Issue tracker</h1></div><div class="row" style="--gap:8px"><button class="btn secondary sm" type="button" data-action="issue-csv">${icon("download", 16)}<span>Download</span></button><button class="btn sm" type="button" data-action="issue-new">${icon("plus", 16)}<span>Add an issue or risk</span></button></div></div>
-    <p class="lead" style="max-width:none">What could go wrong with Handova, what is already going wrong, and what we do about it.${updated ? ` <span class="small muted"><span>Updated</span> ${date(updated)}</span>` : ""}</p>
-    <nav class="al-chips" aria-label="Issue tracker">${VIEWS.map(([k, l]) => `<a href="#admin-issues${k ? `/${k}` : ""}"${k === view ? ' aria-current="page"' : ""}>${l}${k === "closed" ? ` <span>${closed.length}</span>` : ""}</a>`).join("")}</nav>
-    ${body}
-  </div></div>`;
-  return { title: "Issue tracker", html, after: () => bindFilters(view) };
+  // The first version's addresses.
+  if (["actions", "closed"].includes(tab)) return { redirect: "#admin-issues/list" };
+  if (!TABS.some(([k]) => k === tab)) return { redirect: "#admin-issues" };
+  await queue;
+  items = await result(db.from("hub_issues").select("*").order("no"));
+  saved = new Map(items.map((x) => [x.id, x]));
+  view = tab; ui = fresh();
+  const opened = params.get("open");
+  const wanted = opened && items.find((x) => String(x.no) === opened);
+  if (wanted) ui.tab = tabOf(wanted);
+  const html = `<div class="wrap it-wrap"><h1>Issue tracker</h1>
+    <nav class="it-tabs" aria-label="Issue tracker">${TABS.map(([k, l]) => `<a href="#admin-issues${k ? `/${k}` : ""}"${k === tab ? ' aria-current="page"' : ""}>${l}</a>`).join("")}</nav>
+    <div id="it-root">${body()}</div></div>`;
+  return { title: "Issue tracker", html, after: () => {
+    root = document.getElementById("it-root"); bind(root);
+    if (wanted) requestAnimationFrame(() => document.getElementById(`issue-${wanted.no}`)?.scrollIntoView({ block: "start" }));
+  } };
+}
+const body = () => (view === "list" ? listView() : view === "risks" ? planView() : view === "guidance" ? guidance() : dashboard());
+// Draws again without losing the field in use or how far the wide table was scrolled.
+function draw() {
+  if (!root?.isConnected) return;
+  const key = document.activeElement?.dataset?.k, x = root.querySelector(".it-table")?.scrollLeft;
+  const shut = [...root.querySelectorAll("details[data-id]:not([open])")].map((d) => d.dataset.id);
+  root.innerHTML = body();
+  shut.forEach((id) => root.querySelector(`details[data-id="${id}"]`)?.removeAttribute("open"));
+  if (x) root.querySelector(".it-table").scrollLeft = x;
+  if (key) root.querySelector(`[data-k="${key}"]`)?.focus({ preventScroll: true });
 }
 
-// ---------- overview ----------
-function overview(open, closed) {
-  if (!open.length && !closed.length) return `<section class="card">${empty("No issues yet", "Add the first issue or risk to start the tracker.")}</section>`;
-  const tiles = LEVELS.slice(0, 4).map((l) => { const x = open.filter((k) => levelOf(net(k)) === l), p = x.length ? x.reduce((t, k) => t + progressOf(k), 0) / x.length : 0;
-    return `<a class="stat stat-link it-tile it-${l.toLowerCase()}" href="#admin-issues/actions?level=${l}"><span class="it-tile-l">${l}</span><strong>${x.length}</strong>${bar(p)}<span class="small">${pct(p)} <span>done</span></span></a>`; }).join("");
-  const todo = open.flatMap((x) => (x.actions || []).map((a, i) => ({ x, a, i }))).filter(({ a }) => a.status !== "Complete" && a.due).sort((p, q) => (p.a.due < q.a.due ? -1 : p.a.due > q.a.due ? 1 : net(q.x) - net(p.x)));
-  const late = todo.filter(({ a }) => isLate(a)).length;
-  const next = todo.slice(0, Math.max(8, Math.min(late, 20)));
-  const cats = [...new Set([...CATEGORIES, ...open.map((x) => x.category), ...closed.map((x) => x.category)])];
-  const cell = (list, l) => { const x = list.filter((k) => levelOf(net(k)) === l); return x.length ? `<td class="it-n"><a href="#admin-issues/actions?level=${l}&category=${encodeURIComponent(x[0].category)}"><strong>${x.length}</strong> <span class="small muted">${pct(x.reduce((t, k) => t + progressOf(k), 0) / x.length)}</span></a></td>` : `<td class="it-n muted">–</td>`; };
-  return `<div class="grid-4 it-tiles">${tiles}</div>
-    <section class="card"><div class="row between" style="margin-bottom:8px"><h2 style="font-size:1.7rem">Next deadlines</h2>${late ? `<span class="pill clay">${late} <span>late</span></span>` : ""}</div>
-      ${next.length ? `<div class="it-next">${next.map(({ x, a, i }) => actionRow(x, a, i, true)).join("")}</div>` : `<p class="small muted">No action is waiting.</p>`}</section>
-    <section class="card"><h2 style="font-size:1.7rem;margin-bottom:4px">By category</h2><p class="small muted" style="margin-bottom:12px">How many are open at each level, and how much of their action points is done.</p>
-      <div class="table-scroll"><table class="data it-table"><thead><tr><th scope="col">Category</th>${LEVELS.slice(0, 4).map((l) => `<th scope="col" class="it-n">${l}</th>`).join("")}<th scope="col" class="it-n">Closed</th></tr></thead><tbody>${cats.map((c) => { const list = open.filter((x) => x.category === c), done = closed.filter((x) => x.category === c).length; return `<tr><th scope="row">${e(c)}</th>${LEVELS.slice(0, 4).map((l) => cell(list, l)).join("")}<td class="it-n${done ? "" : " muted"}">${done || "–"}</td></tr>`; }).join("")}
-      <tr class="it-total"><th scope="row">Total</th>${LEVELS.slice(0, 4).map((l) => `<td class="it-n"><strong>${open.filter((x) => levelOf(net(x)) === l).length}</strong></td>`).join("")}<td class="it-n"><strong>${closed.length}</strong></td></tr></tbody></table></div></section>`;
+// ---------- dashboard ----------
+function dashboard() {
+  const open = items.filter((x) => !x.closed_at), all = open.flatMap((x) => x.actions.map((a, i) => ({ x, a, i }))), left = all.filter(({ a }) => a.status !== "Complete");
+  const first = [...left].sort((p, q) => net(q.x) - net(p.x) || (p.a.due || "9999").localeCompare(q.a.due || "9999") || p.i - q.i).slice(0, 8);
+  const n = (l) => open.filter((x) => level(net(x)) === l).length;
+  const stat = (t, big, small) => `<div><dt>${t}</dt><dd>${big}</dd><small>${small}</small></div>`;
+  return `<p class="it-intro">What could hurt Handova, the organisations or the volunteers, and what we are doing about it.</p>
+    <dl class="it-stats">${stat("Open issues", open.filter((x) => x.type === "Issue").length, "<span>true today</span>")}${stat("Open risks", open.filter((x) => x.type === "Risk").length, "<span>could happen</span>")}${stat("Critical or high", n("critical") + n("high"), `<span>Critical</span>: ${n("critical")}, <span>High</span>: ${n("high")}`)}${stat("Actions done", `${all.length - left.length}<i> / ${all.length}</i>`, `${left.filter(({ a }) => late(a)).length} <span>late</span>`)}</dl>
+    <section class="it-card"><h2>Do these first</h2>${first.length ? `<ol class="it-first">${first.map(({ x, a, i }) => `<li><input type="checkbox" data-check="${i}" data-id="${x.id}" aria-label="${e(a.text)}">${tag(net(x))}<div><b data-no-i18n>${e(a.text)}</b><a href="#admin-issues/list?open=${x.no}" data-no-i18n>${e(x.title)}</a></div><span class="${late(a) ? "it-late" : ""}"><span>${e(a.responsible)}</span><br>${late(a) ? "<span>Late:</span> " : ""}${day(a.due)}</span><button type="button" class="it-link" data-do="edit" data-id="${x.id}">Edit</button></li>`).join("")}</ol>` : `<p>Nothing left to do. Add an issue when something new comes up.</p>`}
+      <p class="it-more"><a href="#admin-issues/list">See every issue</a><a href="#admin-issues/risks">Open the risk plan</a></p></section>`;
 }
 
-// ---------- action points ----------
-const statusSelect = (x, a, i) => `<select class="it-status it-s-${STATUSES.indexOf(a.status || STATUSES[0])}" data-action="issue-status" data-id="${x.id}" data-i="${i}" aria-label="Status">${STATUSES.map((s) => `<option value="${s}"${s === (a.status || STATUSES[0]) ? " selected" : ""}>${s}</option>`).join("")}</select>`;
-const actionRow = (x, a, i, withIssue = false) => `<div class="it-action${a.status === "Complete" ? " done" : ""}">
-  <div class="it-a-text"><span data-no-i18n>${e(a.text)}</span>${a.notes ? `<span class="small muted" data-no-i18n>${e(a.notes)}</span>` : ""}${withIssue ? `<a class="small" href="#admin-issues/risks?q=${x.no}" data-no-i18n>${x.no}. ${e(x.title)}</a>` : ""}</div>
-  <span class="small it-a-who">${e(a.responsible || "")}</span>
-  <span class="small it-a-due${isLate(a) ? " late" : ""}">${a.due ? date(a.due) : ""}${isLate(a) ? ` <span>late</span>` : ""}</span>
-  ${statusSelect(x, a, i)}</div>`;
-
-// Filters shared by the action points and the risk plan. They live in the address, so a view can be bookmarked.
-const wanted = (list, p) => { const q = (p.get("q") || "").trim().toLowerCase();
-  return list.filter((x) => (!p.get("level") || levelOf(net(x)) === p.get("level")) && (!p.get("category") || x.category === p.get("category")) && (!p.get("type") || x.type === p.get("type"))
-    && (!p.get("who") || (x.actions || []).some((a) => a.responsible === p.get("who") && a.status !== "Complete"))
-    && (!q || (/^\d+$/.test(q) ? String(x.no) === q : [x.title, x.happening, x.impact_text, x.mitigation_existing, ...(x.actions || []).map((a) => a.text)].join(" ").toLowerCase().includes(q)))); };
-const filterBar = (list, p) => { const opt = (name, label, all, values) => `<label><span class="visually-hidden">${label}</span><select name="${name}"><option value="">${all}</option>${values.map((v) => `<option value="${e(v)}"${p.get(name) === v ? " selected" : ""}>${e(v)}</option>`).join("")}</select></label>`;
-  return `<form class="it-filters" data-it-filters><label><span class="visually-hidden">Search</span><input type="search" name="q" value="${e(p.get("q") || "")}" placeholder="Search by word or number"></label>${opt("level", "Level", "Every level", LEVELS)}${opt("category", "Category", "Every category", [...new Set([...CATEGORIES, ...list.map((x) => x.category)])])}${opt("who", "Responsible", "Anyone responsible", RESPONSIBLE)}${opt("type", "Type", "Issues and risks", ["Issue", "Risk"])}</form>`; };
-const none = () => `<section class="card">${empty("Nothing here", "No records match this view.")}</section>`;
-const tools = (x) => `<div class="row it-tools" style="--gap:8px"><button class="btn secondary sm" type="button" data-action="issue-edit" data-id="${x.id}">Edit</button><button class="btn secondary sm" type="button" data-action="issue-close" data-id="${x.id}">Close it…</button></div>`;
-const head = (x) => `<span class="it-no">${x.no}</span><span class="it-h"><strong data-no-i18n>${e(x.title)}</strong><span class="small muted"><span>${x.type}</span> · <span>${e(x.category)}</span></span></span>`;
-
-function actionsView(open, p) {
-  const list = wanted(open, p);
-  return `${filterBar(open, p)}${list.length ? list.map((x) => { const who = p.get("who"); return `<section class="card it-card it-edge-${levelOf(net(x)).toLowerCase()}"><div class="it-head">${head(x)}<span class="it-prog" data-prog="${x.id}">${bar(progressOf(x))}<span class="small">${pct(progressOf(x))} <span>done</span></span></span>${levelTag(levelOf(net(x)))}</div>
-    <div class="it-actions">${(x.actions || []).map((a, i) => (who && a.responsible !== who ? "" : actionRow(x, a, i))).join("") || `<p class="small muted">No action points yet.</p>`}</div>${tools(x)}</section>`; }).join("") : none()}`;
+// ---------- issues ----------
+function listView() {
+  const matching = items.filter((x) => (!ui.category || x.category === ui.category) && (!ui.type || x.type === ui.type)), order = (a, b) => net(b) - net(a) || a.no - b.no;
+  const shown = matching.filter((x) => tabOf(x) === ui.tab).sort(order), news = ui.news && find(ui.news);
+  const tabName = (k) => (k === "overview" ? "By category" : k === "closed" ? "Closed" : LEVELS[k][0]);
+  return `<div class="it-bar-top"><p class="it-intro">What is wrong today, what could go wrong, and the steps to fix it.</p><div><button type="button" class="btn secondary sm" data-do="csv">${icon("download", 16)}<span>Download for Excel</span></button><button type="button" class="btn sm" data-do="new">Add with all the details</button></div></div>
+    <form class="it-quick" data-quick><input name="title" required minlength="5" maxlength="200" placeholder="+ Add an issue and press Enter" aria-label="New issue"><select name="type" aria-label="Type"><option value="Issue">Issue: true today</option><option value="Risk">Risk: could happen</option></select><select name="category" aria-label="Category">${options(CATEGORIES)}</select><button class="btn sm">Add</button></form>
+    ${news ? `<p class="it-news" role="status"><span><span data-no-i18n>${news.no}. ${e(news.title)}</span> → <strong>${tabName(tabOf(news))}</strong></span><button type="button" class="it-link" data-do="follow">Go there</button><button type="button" class="it-link" data-do="edit" data-id="${news.id}">Edit</button></p>` : ""}
+    <div class="it-pills" role="group" aria-label="Level">${["overview", ...SHOWN, "closed"].map((k) => `<button type="button" data-tab="${k}" data-k="tab${k}" aria-pressed="${ui.tab === k}"><span>${tabName(k)}</span>${k === "overview" ? "" : `<i>${matching.filter((x) => tabOf(x) === k).length}</i>`}</button>`).join("")}</div>
+    ${ui.tab === "overview" ? totals() : `<div class="it-filters"><label><span>Category</span><select data-filter="category" data-k="fcat"><option value="">All</option>${options(CATEGORIES, ui.category)}</select></label><label><span>Type</span><select data-filter="type" data-k="ftype"><option value="">Issues and risks</option><option value="Issue"${ui.type === "Issue" ? " selected" : ""}>Issue: true today</option><option value="Risk"${ui.type === "Risk" ? " selected" : ""}>Risk: could happen</option></select></label></div>
+      ${shown.length ? shown.map(card).join("") : `<p class="it-card">Nothing here.</p>`}`}`;
+}
+/** Every category by level, with how much of its actions is done. */
+function totals() {
+  const cells = (c) => [...SHOWN, "closed"].map((k) => { const found = items.filter((x) => (!c || x.category === c) && tabOf(x) === k), p = share(found.flatMap((x) => x.actions));
+    return `<td>${!found.length ? "" : k === "closed" ? `<button type="button" class="it-link" data-go="${k}" data-c="${e(c)}">${found.length}</button>` : `<button type="button" class="it-cell" data-go="${k}" data-c="${e(c)}"><b>${found.length}</b>${bar(p)}<small>${pct(p)} <span>done</span></small></button>`}</td>`; }).join("");
+  return `<div class="it-table"><table class="it-totals"><thead><tr><th scope="col">Category</th>${SHOWN.map((k) => `<th scope="col"><span class="it-level it-${k}">${LEVELS[k][0]}</span></th>`).join("")}<th scope="col">Closed</th></tr></thead><tbody>${[...new Set([...CATEGORIES, ...items.map((x) => x.category)])].filter((c) => items.some((x) => x.category === c)).map((c) => `<tr><th scope="row">${e(c)}</th>${cells(c)}</tr>`).join("")}</tbody><tfoot><tr><th scope="row">Total</th>${cells("")}</tr></tfoot></table></div>`;
+}
+function card(x) {
+  const p = share(x.actions), row = (t, html) => (html ? `<div><dt>${t}</dt><dd>${html}</dd></div>` : ""), text = (v) => (v ? `<span data-no-i18n>${e(v)}</span>` : "");
+  return `<article class="it-card it-issue" id="issue-${x.no}"><header><div class="it-tags"><span class="it-number">${x.no}</span>${tag(net(x))}<span class="it-tag">${kindName(x)}</span><span class="it-tag">${e(x.category)}</span>${x.confirm_professional ? `<span class="it-tag ask">Confirm with a professional</span>` : ""}</div><h2 data-no-i18n>${e(x.title)}</h2><p data-no-i18n>${e(x.happening)}</p></header>
+    <div class="it-work"><div class="it-done"><h3>What to do</h3>${bar(p)}${donePart(p)}</div>
+      <ul>${x.actions.map((a, i) => `<li class="${a.status === "Complete" ? "is-done" : ""}"><input type="checkbox" data-check="${i}" data-id="${x.id}" data-k="chk${i}${x.id}" aria-label="${e(a.text)}"${a.status === "Complete" ? " checked" : ""}><textarea class="it-text" data-text="${i}" data-id="${x.id}" rows="1" maxlength="1000" aria-label="Action" data-no-i18n>${e(a.text)}</textarea>
+        <div class="it-fields"><select data-act="status" data-i="${i}" data-id="${x.id}" data-k="st${i}${x.id}" aria-label="Status">${options(STATUSES, a.status || STATUSES[0])}</select><select data-act="responsible" data-i="${i}" data-id="${x.id}" data-k="who${i}${x.id}" aria-label="Responsible">${options(OWNERS, a.responsible)}</select><input type="date" data-act="due" data-i="${i}" data-id="${x.id}" data-k="due${i}${x.id}" aria-label="Date" class="${late(a) ? "it-late" : ""}" value="${e(a.due || "")}"><button type="button" class="it-link" data-do="drop" data-i="${i}" data-id="${x.id}">Delete</button></div></li>`).join("")}</ul>
+      ${ui.adding === x.id ? `<form class="it-add" data-add="${x.id}"><label><span>New action</span><input name="text" required maxlength="1000"></label><label><span>Responsible</span><select name="responsible">${options(OWNERS)}</select></label><label><span>Date</span><input name="due" type="date"></label><button class="btn sm">Add</button><button type="button" class="it-link" data-do="noadd">Cancel</button></form>` : x.actions.length < MAX_ACTIONS ? `<button type="button" class="it-link" data-do="add" data-id="${x.id}">Add an action</button>` : ""}</div>
+    <details open data-id="${x.id}"><summary>Risk, sources and notes</summary><dl>
+      ${row("What it could do", text(x.impact_text) || "<span>Not written yet</span>")}${row("Before doing anything", scores(x, "gross"))}${row("In place now", text(x.mitigation_existing) || "<span>Nothing yet</span>")}${row("Today", scores(x, "net"))}${row("Where we saw it", text(x.evidence))}
+      ${row("Rules and sources", (x.sources || []).map((s) => (safeURL(s.url) ? `<a href="${e(safeURL(s.url))}" target="_blank" rel="noopener noreferrer" data-no-i18n>${e(s.label || s.url)}</a>` : "")).join(""))}${row("Notes", text(x.notes))}
+      ${row("Owner", `<span>${e(x.owner)}</span>${x.raised_by ? ` · <span>Raised by:</span> <span data-no-i18n>${e(x.raised_by)}</span>` : ""}, ${day(x.created_at)}`)}</dl></details>
+    <footer><button type="button" class="btn secondary sm" data-do="edit" data-id="${x.id}">Edit</button>${x.type === "Risk" && !x.closed_at ? `<button type="button" class="btn secondary sm" data-do="happened" data-id="${x.id}">It has happened</button>` : ""}<button type="button" class="btn secondary sm" data-do="toggle" data-id="${x.id}">${x.closed_at ? "Open again" : "Close it"}</button><button type="button" class="btn secondary sm" data-do="delete" data-id="${x.id}">Delete</button>${x.closed_at ? `<span><span>Closed on</span> ${day(x.closed_at)}</span>` : ""}</footer></article>`;
 }
 
-// ---------- risk management plan ----------
-function risksView(open, p) {
-  const list = wanted(open, p), single = /^\d+$/.test(p.get("q") || "");
-  const scoreBox = (title, i, l) => `<div class="it-score"><h4>${title}</h4>${levelTag(levelOf(score(i, l)), score(i, l))}<p class="small muted"><span>Impact</span> ${i} · <span>Likelihood</span> ${l}</p></div>`;
-  const part = (title, text) => (text ? `<div><h4>${title}</h4><p style="white-space:pre-line" data-no-i18n>${e(text)}</p></div>` : "");
-  return `${filterBar(open, p)}${list.length ? `<div class="stack" style="--gap:10px">${list.map((x) => `<details class="card it-risk it-edge-${levelOf(net(x)).toLowerCase()}"${single ? " open" : ""}><summary>${head(x)}<span class="it-shift">${levelTag(levelOf(gross(x)), gross(x))}<span aria-hidden="true">→</span><span class="visually-hidden">today</span>${levelTag(levelOf(net(x)), net(x))}</span>${icon("chevron", 18)}</summary>
-    <div class="it-body"><div class="it-cols">${part("What is happening", x.happening)}${part("Potential impact", x.impact_text)}</div>
-      <div class="it-cols it-scores">${scoreBox("Before doing anything", x.gross_impact, x.gross_likelihood)}${scoreBox("Today", x.net_impact, x.net_likelihood)}</div>
-      ${part("Already in place", x.mitigation_existing)}
-      <div><h4>What we will do</h4><div class="it-actions">${(x.actions || []).map((a, i) => actionRow(x, a, i)).join("") || `<p class="small muted">No action points yet.</p>`}</div></div>
-      ${x.confirm_professional ? `<p class="notice small">${icon("alert", 18)}<span>Confirm this with a licensed professional before relying on it.</span></p>` : ""}
-      ${part("Where we saw it", x.evidence)}
-      ${(x.sources || []).length ? `<div><h4>Rules and sources</h4><ul class="bullets small">${x.sources.map((s) => `<li>${safeURL(s.url) ? `<a href="${e(safeURL(s.url))}" target="_blank" rel="noopener noreferrer" data-no-i18n>${e(s.label || s.url)}</a>` : `<span data-no-i18n>${e(s.label || "")}</span>`}</li>`).join("")}</ul></div>` : ""}
-      <p class="small muted"><span>Risk owner:</span> <span data-no-i18n>${e(x.owner)}</span>${x.raised_by ? ` · <span>Raised by:</span> <span data-no-i18n>${e(x.raised_by)}</span>` : ""}</p>${tools(x)}</div></details>`).join("")}</div>` : none()}`;
+// ---------- risk plan ----------
+function planView() {
+  const open = items.filter((x) => !x.closed_at).sort((a, b) => net(b) - net(a) || a.no - b.no);
+  const inside = (i, l) => open.filter((x) => x[`${ui.when}_impact`] === i && x[`${ui.when}_likelihood`] === l);
+  const shown = ui.cell ? inside(...ui.cell) : open, text = (v) => `<span data-no-i18n>${e(v)}</span>`;
+  return `<p class="it-intro">Every open issue and risk, scored before and after what we already do. Press a square to see only what is in it, and change any score in the table.</p>
+    <section class="it-card it-matrix-card"><div class="it-pills" role="group" aria-label="Score">${[["net", "Today, with what is in place"], ["gross", "Before doing anything"]].map(([k, l]) => `<button type="button" data-when="${k}" data-k="when${k}" aria-pressed="${ui.when === k}">${l}</button>`).join("")}</div>
+      <table class="it-matrix"><caption>Likelihood goes up the side, impact goes across</caption><tbody>${[...STEPS].reverse().map((l) => `<tr><th scope="row"><span>Likelihood</span> ${l}</th>${STEPS.map((i) => { const n = inside(i, l).length, on = ui.cell?.[0] === i && ui.cell[1] === l; return `<td><button type="button" class="it-${level(score(i, l))}" data-cell="${i},${l}" data-k="cell${i}${l}"${n ? "" : " disabled"} aria-pressed="${on}">${n || ""}</button></td>`; }).join("")}</tr>`).join("")}</tbody><tfoot><tr><td></td>${STEPS.map((i) => `<th scope="col"><span>Impact</span> ${i}</th>`).join("")}</tr></tfoot></table></section>
+    ${ui.cell ? `<p class="it-more"><span><span>Showing</span> ${shown.length} / ${open.length}</span><button type="button" class="it-link" data-do="allcells">Show all</button></p>` : ""}
+    <div class="it-table"><table class="it-plan"><thead><tr>${["No", "Category", "Issue or risk", "What it could do", "Before", "In place now", "Today", "What we will do", "Owner"].map((h) => `<th scope="col">${h}</th>`).join("")}</tr></thead><tbody>${shown.map((x) => `<tr><td>${x.no}<br><button type="button" class="it-link" data-do="edit" data-id="${x.id}">Edit</button></td><td>${e(x.category)}</td><td><a href="#admin-issues/list?open=${x.no}" data-no-i18n><b>${e(x.title)}</b></a><small>${x.type === "Issue" ? "true today" : "could happen"}</small></td><td>${text(x.impact_text)}</td><td>${scores(x, "gross")}</td><td>${x.mitigation_existing ? text(x.mitigation_existing) : "Nothing yet"}</td><td>${scores(x, "net")}</td><td><ul>${x.actions.map((a) => `<li class="${a.status === "Complete" ? "is-done" : ""}">${text(a.text)}<small class="${late(a) ? "it-late" : ""}"><span>${e(a.responsible)}</span>, ${day(a.due)}</small></li>`).join("")}</ul></td><td>${e(x.owner)}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
-function closedView(closed) {
-  return `<section class="card">${closed.length ? closed.map((x) => `<div class="al-row"><div class="stack" style="--gap:4px;min-width:0"><strong data-no-i18n>${x.no}. ${e(x.title)}</strong><span class="small muted"><span>${e(x.category)}</span> · <span>Closed on</span> ${date(x.closed_at)}</span>${x.closed_note ? `<p class="small" style="white-space:pre-line" data-no-i18n>${e(x.closed_note)}</p>` : ""}</div><div class="al-actions"><button class="btn secondary sm" type="button" data-action="issue-reopen" data-id="${x.id}">Reopen</button></div></div>`).join("") : empty("Nothing closed yet", "When every action point of an issue is done, close it and it is kept here.")}</section>`;
-}
-
-// ---------- guidance: how to use it, and the scales ----------
+// ---------- how to score ----------
 function guidance() {
-  const table = (h, rows) => `<div class="table-scroll"><table class="data it-table"><thead><tr>${h.map((x) => `<th scope="col">${x}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((x, i) => (i ? `<td>${x}</td>` : `<th scope="row">${x}</th>`)).join("")}</tr>`).join("")}</tbody></table></div>`;
-  return `<div class="stack" style="--gap:24px">
-    <section class="card stack" style="--gap:10px"><h2 style="font-size:1.7rem">How to use it</h2><ul class="bullets"><li>An issue is already true and you are dealing with it. A risk could happen. If a risk becomes real, change its type to Issue.</li><li>Change the status of each action point as you work. Progress updates by itself.</li><li>Every item has two scores: before doing anything, and today. When things improve, edit today’s score and it moves to its new level by itself.</li><li>Close an item when every action is done. It is kept, and you can reopen it.</li><li>The first list comes from a review by an AI compliance specialist. It is not legal advice: items marked for a professional need a licensed lawyer or accountant.</li></ul></section>
-    <section class="card stack" style="--gap:12px"><h2 style="font-size:1.7rem">Impact</h2>${table(["Score", "Our work", "People", "Money", "Law", "Reputation"], [
+  const table = (h, rows) => `<div class="it-table"><table><thead><tr>${h.map((x) => `<th scope="col">${x}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((x, i) => (i ? `<td>${x}</td>` : `<th scope="row">${x}</th>`)).join("")}</tr>`).join("")}</tbody></table></div>`;
+  const what = { critical: "Act now. Do not start or continue that activity until it comes down.", high: "Act this month, with a person and a date.", medium: "Plan it and review it every quarter.", low: "Keep an eye on it.", negligible: "Accept it." };
+  return `<section class="it-card it-prose"><h2>Issue or risk?</h2><p>An issue is already true and we are dealing with it. A risk could happen and has not. When a risk happens, open it and press “It has happened”: it moves to the issues and keeps its number.</p><p>A high score does not mean that we stop. It means that we know what we are accepting and that we do what we said we would do.</p><p>The items come from reviews by AI specialists. They are not legal advice: items marked for a professional need a licensed lawyer or accountant.</p></section>
+    <section class="it-card"><h2>1. How bad would it be?</h2>${table(["Impact", "Our work", "People", "Money", "Law", "Reputation"], [
     ["5 Critical", "We have to stop", "Death or serious harm", "Losses that close Handova", "Long court case or prosecution", "Trust lost, perhaps for good"],
     ["4 Severe", "Most work stops for weeks", "Serious injury or abuse", "More than 10% of the year’s budget", "Official investigation or serious claim", "Lasting damage, partners leave"],
     ["3 Significant", "Serious delays", "Injury without risk to life, or strong distress", "About 5% of the year’s budget", "Short or small claim, or official warning", "Limited damage, some partners pause"],
     ["2 Moderate", "Small delays", "Minor injury or some stress", "A small gap", "A claim is unlikely", "Minor complaints"],
     ["1 Negligible", "Little or no effect", "Nobody is hurt", "No loss", "No claim", "No damage"]])}</section>
-    <section class="card stack" style="--gap:12px"><h2 style="font-size:1.7rem">Likelihood</h2>${table(["Score", "Chance over two years", "How often so far"], [["5 Near certain", "More than 85%", "Every week"], ["4 Likely", "51 to 85%", "Every month"], ["3 Possible", "31 to 50%", "In the last 3 to 12 months"], ["2 Unlikely", "11 to 30%", "More than a year ago"], ["1 Rare", "10% or less", "Never so far"]])}</section>
-    <section class="card stack" style="--gap:12px"><h2 style="font-size:1.7rem">Level</h2><p>The score is impact × likelihood, plus impact again, so a serious but unlikely event is never lost at the bottom.</p><div class="row" style="--gap:10px">${[["Critical", "20–30"], ["High", "15–19"], ["Medium", "10–14"], ["Low", "5–9"], ["Negligible", "0–4"]].map(([l, r]) => levelTag(l, r)).join("")}</div></section></div>`;
+    <section class="it-card"><h2>2. How likely is it in the next two years?</h2>${table(["Likelihood", "Chance over two years", "How often so far"], [["5 Near certain", "More than 85%", "Every week"], ["4 Likely", "51 to 85%", "Every month"], ["3 Possible", "31 to 50%", "In the last 3 to 12 months"], ["2 Unlikely", "11 to 30%", "More than a year ago"], ["1 Rare", "10% or less", "Never so far"]])}</section>
+    <section class="it-card"><h2>3. The score</h2><p>(Impact × likelihood) + impact. Impact counts twice, so a rare disaster still stands out.</p>${table(["Level", "Score", "What to do"], Object.entries(LEVELS).map(([k, [l, r]]) => [`<span class="it-level it-${k}">${l}</span>`, r, what[k]]))}</section>`;
 }
 
-function bindFilters(view) {
-  const f = document.querySelector("[data-it-filters]");
-  if (!f) return;
-  const apply = () => { const p = new URLSearchParams([...new FormData(f)].filter(([, v]) => String(v).trim())); location.hash = `#admin-issues/${view}${p.toString() ? `?${p}` : ""}`; };
-  f.addEventListener("submit", (ev) => { ev.preventDefault(); ev.stopPropagation(); apply(); });
-  f.addEventListener("change", apply);
+// ---------- the side panel: every field of one item, saved together ----------
+function editor(x) {
+  const v = x || { type: "Issue", category: CATEGORIES[0], owner: "Founder", gross_impact: 3, gross_likelihood: 3, net_impact: 3, net_likelihood: 3 };
+  const choice = (name, label, list, value) => `<fieldset class="it-choice"><legend>${label}</legend><div>${list.map(([k, l]) => `<label><input type="radio" name="${name}" value="${k}"${String(k) === String(value) ? " checked" : ""}><span>${l}</span></label>`).join("")}</div></fieldset>`;
+  const scale = (n, l) => choice(n, l, STEPS.map((s) => [s, s]), v[n]);
+  const area = (n, l) => `<label><span>${l}</span><textarea name="${n}" rows="3" maxlength="4000" data-no-i18n>${e(v[n] || "")}</textarea></label>`;
+  const d = document.createElement("dialog");
+  d.className = "it-panel"; d.setAttribute("aria-labelledby", "it-panel-title");
+  d.innerHTML = `<form><header><div><small>Issue tracker</small><h2 id="it-panel-title">${x ? `<span>Edit number</span> ${x.no}` : "Add an issue or a risk"}</h2></div><button type="button" class="it-x" aria-label="Close" data-p="close">×</button></header>
+    <div class="it-panel-body"><label><span>Title</span><textarea name="title" rows="2" required minlength="5" maxlength="200" data-no-i18n>${e(v.title || "")}</textarea></label>
+      ${choice("type", "Type", [["Issue", "Issue: true today"], ["Risk", "Risk: could happen"]], v.type)}${choice("closed", "Status", [["", "Open"], ["1", "Closed"]], v.closed_at ? "1" : "")}
+      <div class="it-pair"><label><span>Category</span><select name="category">${options(CATEGORIES, v.category)}</select></label><label><span>Owner</span><select name="owner">${options(OWNERS, v.owner)}</select></label></div>
+      <section><h3><span>Score today</span> <span data-live="net">${tag(points(v, "net"))}</span></h3>${scale("net_impact", "Impact")}${scale("net_likelihood", "Likelihood")}</section>
+      <section><h3><span>Score before doing anything</span> <span data-live="gross">${tag(points(v, "gross"))}</span></h3>${scale("gross_impact", "Impact")}${scale("gross_likelihood", "Likelihood")}</section>
+      ${area("happening", "What is happening and why")}${area("impact_text", "What it could do")}${area("mitigation_existing", "In place now")}${area("evidence", "Where we saw it")}${area("notes", "Notes")}
+      <label class="it-tick"><input type="checkbox" name="confirm_professional"${v.confirm_professional ? " checked" : ""}><span>Confirm with a lawyer or an accountant</span></label></div>
+    <footer>${x ? `<button type="button" class="btn secondary sm" data-p="delete">Delete</button>` : ""}<span></span><button type="button" class="btn secondary sm" data-p="close">Cancel</button><button class="btn sm">${x ? "Save changes" : "Add"}</button></footer></form>`;
+  const form = d.querySelector("form");
+  const read = () => { const f = new FormData(form), out = Object.fromEntries(["title", "type", "category", "owner", "happening", "impact_text", "mitigation_existing", "evidence", "notes"].map((k) => [k, String(f.get(k) || "").trim()])); for (const k of ["gross_impact", "gross_likelihood", "net_impact", "net_likelihood"]) out[k] = Number(f.get(k)); out.confirm_professional = f.has("confirm_professional"); if (!!f.get("closed") !== !!v.closed_at) out.closed_at = f.get("closed") ? new Date().toISOString() : null; return out; };
+  form.addEventListener("change", () => { const now = read(); for (const w of ["net", "gross"]) d.querySelector(`[data-live="${w}"]`).innerHTML = tag(points(now, w)); });
+  d.addEventListener("click", async (ev) => { const b = ev.target.closest("[data-p]"); if (!b) return; if (b.dataset.p === "delete") { d.close(); confirmDelete(x); } else d.close(); });
+  d.addEventListener("close", () => d.remove());
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const send = form.querySelector("footer .btn:last-child"), fields = read(); send.disabled = true;
+    const was = x && tabOf(x), row = x ? await save(x.id, () => fields) : await add(fields);
+    send.disabled = false;
+    if (!row) return;
+    d.close(); if (!x || tabOf(row) !== was) ui.news = row.id; draw(); toast("Saved.");
+  });
+  root.parentElement.append(d); d.showModal();
+}
+function confirmDelete(x) {
+  const d = document.createElement("dialog");
+  d.className = "it-ask"; d.innerHTML = `<h2>Delete this for good?</h2><p data-no-i18n><strong>${x.no}. ${e(x.title)}</strong></p><p>It goes with all its actions and can’t be brought back. To keep a record, close it instead.</p><div class="row"><button type="button" class="btn danger sm" data-yes>Delete</button><button type="button" class="btn secondary sm">Cancel</button></div>`;
+  d.addEventListener("click", (ev) => { const b = ev.target.closest("button"); if (!b) return; d.close(); if ("yes" in b.dataset) remove(x.id); });
+  d.addEventListener("close", () => d.remove());
+  root.parentElement.append(d); d.showModal();
 }
 
-// ---------- changes ----------
-export async function setActionStatus(el) {
-  if (el.tagName !== "SELECT") return;
-  const { id, i } = el.dataset;
-  const before = find(id)?.actions?.[i]?.status || STATUSES[0];
-  if (el.value === before) return; // a click on the list opens it; only a change is saved
-  el.disabled = true;
-  try {
-    // Read the item again first, so a change made in another tab is not lost.
-    const x = await result(db.from("hub_issues").select("*").eq("id", id).single());
-    const actions = (x.actions || []).map((a, k) => (k === Number(i) ? { ...a, status: el.value } : a));
-    const saved = await result(db.from("hub_issues").update({ actions }).eq("id", id).select().single());
-    cache = cache.map((c) => (c.id === id ? saved : c));
-    el.className = `it-status it-s-${STATUSES.indexOf(el.value)}`;
-    el.closest(".it-action")?.classList.toggle("done", el.value === "Complete");
-    const prog = document.querySelector(`[data-prog="${id}"]`), p = progressOf(saved);
-    if (prog) prog.innerHTML = `${bar(p)}<span class="small">${pct(p)} <span>done</span></span>`;
-    toast(p === 1 ? "Every action is done. You can close this item." : "Saved.");
-  } catch (err) { el.value = before; toast(errorMessage(err), true); } finally { el.disabled = false; }
-}
-
-const editRow = (a = {}) => `<fieldset class="it-edit"><legend class="visually-hidden">Action point</legend><label class="field"><span>What to do</span><textarea name="a_text" rows="2" maxlength="600">${e(a.text || "")}</textarea></label>
-  <div class="it-edit-3"><label class="field"><span>Responsible</span><select name="a_who">${[...new Set([...RESPONSIBLE, a.responsible].filter(Boolean))].map((r) => `<option value="${e(r)}"${r === a.responsible ? " selected" : ""}>${e(r)}</option>`).join("")}</select></label><label class="field"><span>Deadline</span><input type="date" name="a_due" value="${e(a.due || "")}"></label><label class="field"><span>Status</span><select name="a_status">${STATUSES.map((s) => `<option value="${s}"${s === a.status ? " selected" : ""}>${s}</option>`).join("")}</select></label></div>
-  <label class="field"><span>Notes</span><input name="a_notes" maxlength="600" value="${e(a.notes || "")}"></label></fieldset>`;
-
-export function issueDialog(id) {
-  const x = find(id) || {};
-  const five = [1, 2, 3, 4, 5];
-  const area = (n, l) => field(n, l, { type: "textarea", value: x[n] || "", attrs: 'maxlength="4000"' });
-  openDialog(id ? "Edit this item" : "Add an issue or risk", `<form class="form" data-form="issue" data-id="${e(id || "")}">
-    ${field("title", "Issue or risk, in one sentence", { value: x.title || "", required: true, attrs: 'minlength="5" maxlength="200"' })}
-    <div class="form-grid">${select("type", "Type", ["Issue", "Risk"], x.type || "Issue")}${select("category", "Category", [...new Set([...CATEGORIES, x.category].filter(Boolean))], x.category || "")}</div>
-    ${area("happening", "What is happening")}${area("impact_text", "Potential impact")}
-    <h3 class="h3">Score before doing anything</h3><div class="form-grid">${select("gross_impact", "Impact", five, x.gross_impact || 3)}${select("gross_likelihood", "Likelihood", five, x.gross_likelihood || 3)}</div>
-    ${area("mitigation_existing", "Already in place")}
-    <h3 class="h3">Score today</h3><div class="form-grid">${select("net_impact", "Impact", five, x.net_impact || 3)}${select("net_likelihood", "Likelihood", five, x.net_likelihood || 3)}</div>
-    <h3 class="h3">Action points</h3><div data-it-rows class="stack" style="--gap:12px">${(x.actions?.length ? x.actions : [{}]).map(editRow).join("")}</div>
-    <button class="btn secondary sm" type="button" data-action="issue-add-action">${icon("plus", 16)}<span>Add an action point</span></button><p class="small muted">Leave “What to do” empty to remove an action point.</p>
-    ${field("owner", "Risk owner", { value: x.owner || "Founder", attrs: 'maxlength="80"' })}
-    <label class="check"><input type="checkbox" name="confirm_professional"${x.confirm_professional ? " checked" : ""}><span>Confirm with a licensed professional</span></label>
-    ${formEnd("Save", `<button class="btn secondary" type="button" data-action="close">Cancel</button>`)}</form>`);
-}
-export function addActionRow(el) {
-  const box = el.closest("form").querySelector("[data-it-rows]");
-  if (box.children.length >= MAX_ACTIONS) return toast("An item can have up to 10 action points.", true);
-  box.insertAdjacentHTML("beforeend", editRow());
-  box.lastElementChild.querySelector("textarea").focus();
-}
-export async function submitIssue(form) {
-  await withForm(form, async (fd) => {
-    if (val(fd, "title").length < 5) throw Error("Write the issue or risk in one sentence.");
-    const col = (k) => fd.getAll(k).map((v) => String(v).trim());
-    const [who, due, st, notes] = ["a_who", "a_due", "a_status", "a_notes"].map(col);
-    const actions = col("a_text").map((text, i) => ({ text, responsible: who[i], due: due[i] || null, status: st[i], notes: notes[i] })).filter((a) => a.text);
-    const row = Object.fromEntries(["title", "type", "category", "happening", "impact_text", "mitigation_existing", "owner"].map((k) => [k, val(fd, k)]));
-    for (const k of ["gross_impact", "gross_likelihood", "net_impact", "net_likelihood"]) row[k] = Number(val(fd, k));
-    if (score(row.net_impact, row.net_likelihood) > score(row.gross_impact, row.gross_likelihood)) throw Error("Today’s score can’t be higher than the score before doing anything.");
-    Object.assign(row, { actions, confirm_professional: fd.has("confirm_professional") });
-    await result(form.dataset.id ? db.from("hub_issues").update(row).eq("id", form.dataset.id) : db.from("hub_issues").insert(row));
-    closeDialog(); toast("Saved."); go(form.dataset.id ? location.hash : "#admin-issues/risks");
+// ---------- clicks and changes ----------
+// A new score or status can move an item to another level: say where it went.
+function move(id, fields) { const was = tabOf(find(id)); ui.news = tabOf({ ...find(id), ...fields }) === was ? "" : id; save(id, () => fields); }
+function bind(el) {
+  el.addEventListener("click", (ev) => {
+    const b = ev.target.closest("button"); if (!b) return;
+    const d = b.dataset, x = d.id && find(d.id);
+    if (d.tab) { ui.tab = d.tab; ui.news = ""; return draw(); }
+    if (d.go) { Object.assign(ui, { tab: d.go, category: d.c, type: "" }); return draw(); }
+    if (d.when) { Object.assign(ui, { when: d.when, cell: null }); return draw(); }
+    if (d.cell) { ui.cell = b.getAttribute("aria-pressed") === "true" ? null : d.cell.split(",").map(Number); return draw(); }
+    const run = {
+      new: () => editor(null), edit: () => editor(x), csv: download, delete: () => confirmDelete(x),
+      follow: () => { Object.assign(ui, { tab: tabOf(find(ui.news)), category: "", type: "" }); const no = find(ui.news).no; ui.news = ""; draw(); document.getElementById(`issue-${no}`)?.scrollIntoView({ block: "start" }); },
+      add: () => { ui.adding = d.id; draw(); el.querySelector("[data-add] input")?.focus(); }, noadd: () => { ui.adding = ""; draw(); }, allcells: () => { ui.cell = null; draw(); },
+      drop: () => { const gone = x.actions[Number(d.i)], at = Number(d.i); save(d.id, (y) => ({ actions: y.actions.filter((_, k) => k !== at) })); toast("Action deleted.", false, { label: "Undo", run: () => save(d.id, (y) => ({ actions: [...y.actions.slice(0, at), gone, ...y.actions.slice(at)] })) }); },
+      happened: () => save(d.id, () => ({ type: "Issue" })), toggle: () => move(d.id, { closed_at: x.closed_at ? null : new Date().toISOString() }),
+    }[d.do];
+    run?.();
+  });
+  el.addEventListener("change", (ev) => {
+    const t = ev.target, d = t.dataset;
+    if (d.check) return saveAction(d.id, Number(d.check), { status: t.checked ? "Complete" : "Not started" });
+    if (d.act) return saveAction(d.id, Number(d.i), { [d.act]: t.value || null });
+    if (d.score) return move(d.id, { [d.score]: Number(t.value) });
+    if (d.filter) { ui[d.filter] = t.value; draw(); }
+  });
+  // The words of an action can be changed where they are; leaving the box saves them.
+  el.addEventListener("focusout", (ev) => {
+    const t = ev.target; if (!t.dataset?.text) return;
+    const old = find(t.dataset.id)?.actions[Number(t.dataset.text)]?.text, next = t.value.trim();
+    if (!next) t.value = old; else if (old != null && next !== old) saveAction(t.dataset.id, Number(t.dataset.text), { text: next }, false).then((ok) => ok && toast("Saved."));
+  });
+  el.addEventListener("keydown", (ev) => { const t = ev.target; if (!t.dataset?.text) return; if (ev.key === "Enter") { ev.preventDefault(); t.blur(); } if (ev.key === "Escape") { t.value = find(t.dataset.id).actions[Number(t.dataset.text)].text; t.blur(); } });
+  el.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target, fields = Object.fromEntries(new FormData(f));
+    if ("quick" in f.dataset) { const send = f.querySelector("button"); send.disabled = true; const row = await add({ ...fields, title: fields.title.trim() }); send.disabled = false; if (row) { ui.news = row.id; draw(); el.querySelector("[data-quick] input")?.focus(); } }
+    else if (f.dataset.add) { ui.adding = ""; save(f.dataset.add, (y) => ({ actions: [...y.actions, { text: fields.text.trim(), responsible: fields.responsible, due: fields.due || null, status: "Not started", notes: "" }] })); }
   });
 }
-export function closeIssueDialog(id) {
-  const x = find(id), left = (x?.actions || []).filter((a) => a.status !== "Complete").length;
-  openDialog("Close this item?", `<form class="form" data-form="issue-close" data-id="${e(id)}"><p data-no-i18n><strong>${e(x?.title || "")}</strong></p>${left ? `<p class="banner warn"><span>Action points not done yet:</span> <strong>${left}</strong></p>` : ""}<p>It moves to Closed and is kept. You can reopen it at any time.</p>${field("note", "How it was solved (optional)", { type: "textarea", attrs: 'maxlength="2000"' })}${formEnd("Close it", `<button class="btn secondary" type="button" data-action="close">Cancel</button>`)}</form>`);
-}
-export async function submitCloseIssue(form) {
-  await withForm(form, async (fd) => { await result(db.from("hub_issues").update({ closed_at: new Date().toISOString(), closed_note: val(fd, "note") }).eq("id", form.dataset.id)); closeDialog(); toast("Closed."); go(location.hash); });
-}
-export async function reopenIssue(id) { await result(db.from("hub_issues").update({ closed_at: null }).eq("id", id)); toast("Open again."); go(location.hash); }
 
-// Everything in one table, one row per item, to open in Excel or Google Sheets.
-export function exportIssues() {
-  const cols = [["No", (x) => x.no], ["Type", (x) => x.type], ["Category", (x) => x.category], ["Issue or risk", (x) => x.title], ["What is happening", (x) => x.happening], ["Potential impact", (x) => x.impact_text], ["Gross impact", (x) => x.gross_impact], ["Gross likelihood", (x) => x.gross_likelihood], ["Gross score", gross], ["Gross level", (x) => levelOf(gross(x))], ["Already in place", (x) => x.mitigation_existing], ["Net impact", (x) => x.net_impact], ["Net likelihood", (x) => x.net_likelihood], ["Net score", net], ["Net level", (x) => levelOf(net(x))],
-    ["Actions", (x) => (x.actions || []).map((a, i) => `${i + 1}. ${a.text} (${[a.responsible, a.due, a.status || STATUSES[0]].filter(Boolean).join(", ")})`).join("\n")], ["Done", (x) => pct(progressOf(x))], ["Owner", (x) => x.owner], ["Confirm with a professional", (x) => (x.confirm_professional ? "Yes" : "No")], ["Where we saw it", (x) => x.evidence], ["Sources", (x) => (x.sources || []).map((s) => `${s.label}: ${s.url}`).join("\n")], ["Closed", (x) => (x.closed_at || "").slice(0, 10)]];
+// ---------- everything in one table, to open in Excel ----------
+function download() {
+  const cols = [["No", (x) => x.no], ["Type", (x) => x.type], ["Date added", (x) => x.created_at.slice(0, 10)], ["Category", (x) => x.category], ["Level today", (x) => LEVELS[level(net(x))][0]], ["Issue or risk", (x) => x.title], ["What is happening", (x) => x.happening], ["Potential impact", (x) => x.impact_text], ["Gross impact", (x) => x.gross_impact], ["Gross likelihood", (x) => x.gross_likelihood], ["Gross score", (x) => points(x, "gross")], ["In place now", (x) => x.mitigation_existing], ["Net impact", (x) => x.net_impact], ["Net likelihood", (x) => x.net_likelihood], ["Net score", net],
+    ["Actions", (x) => x.actions.map((a, i) => `${i + 1}. ${a.text} (${[a.responsible, a.due, a.status].filter(Boolean).join(", ")})`).join("\n")], ["Done", (x) => pct(share(x.actions))], ["Owner", (x) => x.owner], ["Raised by", (x) => x.raised_by], ["Confirm with a professional", (x) => (x.confirm_professional ? "Yes" : "No")], ["Where we saw it", (x) => x.evidence], ["Sources", (x) => (x.sources || []).map((s) => `${s.label}: ${s.url}`).join("\n")], ["Notes", (x) => x.notes], ["Closed", (x) => (x.closed_at || "").slice(0, 10)]];
   // A cell that starts like a formula is kept as text.
   const q = (v) => { const s = String(v ?? ""); return `"${(/^[=+\-@]/.test(s) ? `'${s}` : s).replace(/"/g, '""')}"`; };
-  const csv = "\ufeff" + [cols.map(([h]) => q(h)), ...cache.map((x) => cols.map(([, f]) => q(f(x))))].map((r) => r.join(",")).join("\r\n");
-  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })), download: `handova-issue-tracker-${today()}.csv` });
+  const csv = "\ufeff" + [cols.map(([h]) => q(h)), ...[...items].sort((a, b) => a.no - b.no).map((x) => cols.map(([, f]) => q(f(x))))].map((r) => r.join(",")).join("\r\n");
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })), download: "handova-issue-tracker.csv" });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }

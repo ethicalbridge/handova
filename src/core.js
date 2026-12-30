@@ -95,6 +95,10 @@ export function toast(message, isError = false, action = null) {
     // focus: the id of an element to bring into view on the next page (see "hv-focus" in app.js).
     if (action.focus) a.addEventListener("click", () => { try { sessionStorage.setItem("hv-focus", action.focus); } catch {} });
     t.append(" ", a);
+  } else if (action?.run) {
+    const b = document.createElement("button"); b.type = "button"; b.textContent = action.label; b.className = "toast-link";
+    b.addEventListener("click", () => { t.classList.remove("show"); action.run(); });
+    t.append(" ", b);
   }
   t.classList.add("show");
   clearTimeout(toastTimer);
