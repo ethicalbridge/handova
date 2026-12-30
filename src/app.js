@@ -40,6 +40,8 @@ const adl = lazy(() => import("./pages/adminlists.js"));
 const ado = lazy(() => import("./pages/adminorg.js"));
 const adm = lazy(() => import("./pages/admin.js"));
 const prg = lazy(() => import("./pages/progress.js"));
+const hub = lazy(() => import("./pages/hub.js"));
+const iss = lazy(() => import("./pages/issues.js"));
 // Admin actions and forms live in admin.js (ACTIONS, FORMS) and run through its lazy chunk.
 const ADMIN_ACTIONS = new Set(["admin-case", "admin-report-resolve", "admin-report-reopen", "admin-record-report", "admin-case-from-answer", "admin-id-video-decline", "admin-signal-ok", "admin-lift", "admin-delete-account"]);
 const ADMIN_FORMS = new Set(["admin-case", "admin-report-resolve", "admin-report-reopen", "admin-record-report", "admin-id-video-decline", "admin-signal-ok", "admin-lift", "admin-delete-account"]);
@@ -85,6 +87,7 @@ async function page(r) {
     case "admin": return adm.admin();
     case "admin-responses": return rsp.responses(r.params);
     case "admin-progress": return prg.progress();
+    case "admin-issues": return iss.issues(r.a, r.params);
     case "admin-list": return adl.adminList(r.a, r.params);
     case "admin-org": return r.a ? ado.adminOrg(r.a) : { redirect: "#admin-list/organisations" };
     case "verify-done": return acc.verifyDone();
@@ -128,7 +131,9 @@ async function renderPage() {
   const staticHome = main.dataset.staticHome === "1" && r.name === (main.dataset.staticRoute || "home");
   if (!staticHome) main.setAttribute("aria-busy", "true");
   try {
-    const out = await page(r);
+    let out = await page(r);
+    // Every admin page sits inside the admin hub, with its menu on the left.
+    if (state.isAdmin && /^admin(-|$)/.test(r.name)) out = await hub.shell(r, out);
     if (v !== version) return;
     if (out.redirect) { location.replace(out.redirect.startsWith("#") ? out.redirect : "#" + out.redirect); return; }
     if (!staticHome) {
@@ -178,6 +183,15 @@ const actions = {
   close: () => closeDialog(),
   "clear-draft": (el) => { const f = el.closest("form"); if (!f) return; clearDialogDraft(f); f.reset(); el.closest(".draft-note")?.remove(); $("#dialog").removeAttribute("data-dirty"); },
   menu: (el) => toggleMenu(el),
+  "hub-menu": (el) => el.setAttribute("aria-expanded", String(el.closest(".hub-side").classList.toggle("open"))),
+  // Issue tracker (30 Dec 2026).
+  "issue-new": () => iss.issueDialog(),
+  "issue-edit": (el) => iss.issueDialog(el.dataset.id),
+  "issue-status": (el) => iss.setActionStatus(el),
+  "issue-close": (el) => iss.closeIssueDialog(el.dataset.id),
+  "issue-reopen": (el) => iss.reopenIssue(el.dataset.id),
+  "issue-add-action": (el) => iss.addActionRow(el),
+  "issue-csv": () => iss.exportIssues(),
   signout: async () => { await db.auth.signOut(); await loadSession(); toast("Signed out."); go("#home"); },
   "clear-filters": () => $("#filters")?.reset(),
   "more-filters": (el) => { const f = el.closest("form"); const on = f.classList.toggle("show-more"); el.setAttribute("aria-expanded", String(on)); el.textContent = t(on ? "Fewer filters" : "More filters"); },
@@ -316,6 +330,8 @@ const actions = {
 };
 
 const forms = {
+  issue: (f) => iss.submitIssue(f),
+  "issue-close": (f) => iss.submitCloseIssue(f),
   signup: (f) => acc.submitAccount("signup", f), signin: (f) => acc.submitAccount("signin", f), reset: (f) => acc.submitAccount("reset", f),
   "new-password": (f) => acc.submitAccount("new-password", f), "change-password": (f) => acc.submitAccount("change-password", f), "email-settings": (f) => acc.submitAccount("email-settings", f),
   "org-create": (f) => acc.submitAccount("org-create", f), "resend-confirm": (f) => acc.submitAccount("resend-confirm", f), "org-edit": (f) => acc.submitAccount("org-edit", f), "org-resign": (f) => acc.submitAccount("org-resign", f), "pro-resign": (f) => acc.submitAccount("pro-resign", f), "mfa-verify": (f) => acc.submitAccount("mfa-verify", f), "mfa-enroll-verify": (f) => acc.submitAccount("mfa-enroll-verify", f), profile: (f) => acc.submitAccount("profile", f),

@@ -2,7 +2,7 @@
 // Small-sample rules (from the survey design): under 30 answers show counts, not percentages; with a filter applied,
 // groups under 5 answers are hidden; countries with fewer than 3 organisations are grouped as "Other countries".
 import { db, state, result, e, openDialog, closeDialog, toast, go, withForm } from "../core.js";
-import { icon, eyebrow, back, empty, pill, formEnd } from "../ui.js";
+import { icon, eyebrow, empty, pill, formEnd } from "../ui.js";
 import { date } from "../utils.js";
 import { t } from "../i18n.js";
 import { QUESTIONS, optionsOf, STAFF_SIZES, CAREER_STAGES, SURVEY_VERSION } from "../survey.js";
@@ -208,7 +208,6 @@ export async function responses(params) {
   const q = (over) => { const p = new URLSearchParams({ tab, ...f, ...(individual ? { view: "individual" } : {}), ...over }); [...p.keys()].forEach((k) => { if (!p.get(k) || p.get(k) === "all") p.delete(k); }); return `#admin-responses?${p}`; };
 
   const html = `<div class="wrap" style="padding-block:var(--page-top) var(--section-gap)"><div class="stack" style="--gap:22px">
-    ${back("Admin", "#admin")}
     <div class="row between" style="align-items:flex-end"><div>${eyebrow("Questionnaires")}<h1 style="font-size:clamp(2rem,3.6vw,3rem)">What people tell us</h1><p class="muted">Answers after each finished contribution. Only Handova sees this page. Wording version ${e(SURVEY_VERSION)}.</p></div>
       <div class="row" style="--gap:8px"><button class="btn secondary sm" type="button" data-action="rs-export" data-tab="${tab}">${icon("download", 16)} Download answers (CSV)</button><button class="btn secondary sm" type="button" data-action="rs-codebook">${icon("download", 16)} Codebook</button></div></div>
     <nav class="rs-tabs" aria-label="Questionnaire">${TABS.map(([k, t]) => `<a href="#admin-responses?${new URLSearchParams({ tab: k, ...(f.period !== "all" ? { period: f.period } : {}), ...(individual ? { view: "individual" } : {}) })}" ${k === tab ? 'aria-current="page"' : ""}>${t}</a>`).join("")}</nav>

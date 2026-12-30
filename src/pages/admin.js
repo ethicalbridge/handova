@@ -38,7 +38,9 @@ export async function notifications() {
   // count on this page, the dots and the bell all show the same thing (13 Nov 2026).
   const REVIEW = /^(org_review|need_submitted|need_deadline|profile_review)$/;
   const isReview = (r) => state.isAdmin && REVIEW.test(r.kind || "");
-  const row = (r) => `<a class="notif ${r.read_at ? "" : "unread"}" href="${e(r.link || "#home")}" data-action="read-one" data-id="${r.id}"${isReview(r) ? ' data-review="1"' : ""}>${icon("bell", 22, "#0f6f63")}<div class="stack" style="--gap:2px"><strong>${e(r.title)}</strong>${r.body ? `<span class="muted">${e(r.body)}</span>` : ""}<span class="small muted">${date(r.created_at, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span></div></a>`;
+  // Reports and declared links have their own page in the admin hub (30 Dec 2026); older alerts still point to #admin.
+  const adminLink = (r) => (r.link === "#admin" && /^(report|conflict_declared)$/.test(r.kind || "") ? "#admin-list/reports" : r.link || "#home");
+  const row = (r) => `<a class="notif ${r.read_at ? "" : "unread"}" href="${e(adminLink(r))}" data-action="read-one" data-id="${r.id}"${isReview(r) ? ' data-review="1"' : ""}>${icon("bell", 22, "#0f6f63")}<div class="stack" style="--gap:2px"><strong>${e(r.title)}</strong>${r.body ? `<span class="muted">${e(r.body)}</span>` : ""}<span class="small muted">${date(r.created_at, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span></div></a>`;
   const box = (g) => {
     const unread = g.items.filter((r) => !r.read_at), readable = unread.filter((r) => !isReview(r));
     const count = unread.length;
@@ -99,27 +101,16 @@ export async function admin() {
     result(db.from("profiles").select(PROFILE_COLS).eq("review_status", "changes_requested").order("updated_at")).catch(() => []),
   ]);
   const reports = reportsAll.filter((r) => r.status !== "resolved");
-  // Safety tools: integrity signals, video-call ID requests and current suspensions (policies v1.0).
-  const [signals, videoReqs, suspended, rounds] = await Promise.all([
-    result(db.rpc("admin_integrity_signals")).catch(() => []),
+  // Integrity signals, declared links and suspensions are on the Reports page (safetySections below).
+  const [videoReqs, rounds] = await Promise.all([
     result(db.from("id_video_requests").select("user_id,requested_at,status").eq("status", "requested").order("requested_at")).catch(() => []),
-    result(db.from("user_suspensions").select("user_id,removed,suspended_at").is("lifted_at", null).order("suspended_at", { ascending: false })).catch(() => []),
     result(db.rpc("admin_review_rounds")).catch(() => []),
   ]);
-  // The suspended person can read their own suspension row, so the reason lives only in the activity log (admins only).
-  const suspensionLog = suspended.length ? await result(db.from("admin_actions").select("target_id,detail,created_at").in("action", ["person_suspended", "person_removed"]).in("target_id", suspended.map((x) => x.user_id)).order("created_at", { ascending: false })).catch(() => []) : [];
-  suspended.forEach((x) => { x.reason = suspensionLog.find((l) => l.target_id === x.user_id)?.detail?.reason || ""; });
-  // Handova's notes on open reports live in the admin-only case records (the reporter can read their own report row).
-  const reportNotes = reports.length ? await result(db.from("report_cases").select("report_id,admin_note").in("report_id", reports.map((r) => r.id))).catch(() => []) : [];
-  reports.forEach((r) => { r.admin_note = reportNotes.find((c) => c.report_id === r.id)?.admin_note || ""; });
-  const peopleIds = [...new Set([...videoReqs, ...suspended].map((x) => x.user_id))];
-  const [people, emails, hiddenCv, declared, browserErrors] = await Promise.all([
+  const peopleIds = videoReqs.map((x) => x.user_id);
+  const [people, emails, browserErrors] = await Promise.all([
     peopleIds.length ? result(db.from("profiles").select("user_id,name").in("user_id", peopleIds)).catch(() => []) : [],
     // Emails only for the people Handova must write to (video-call checks). Admin-only server function (A21).
-    videoReqs.length ? result(db.rpc("admin_user_emails", { p_users: videoReqs.map((v) => v.user_id) })).catch(() => []) : [],
-    // Impact CV entries hidden by a removal, so lifting it can ask whether to restore them (A24).
-    suspended.length ? result(db.from("engagements").select("id,user_id,hidden_by_handova").in("user_id", suspended.map((x) => x.user_id))).catch(() => []) : [],
-    declaredLinks(),
+    videoReqs.length ? result(db.rpc("admin_user_emails", { p_users: peopleIds })).catch(() => []) : [],
     // Errors caught in visitors' browsers in the last 7 days (W8). Only the text, page and app version are kept.
     result(db.from("client_errors").select("id").gte("created_at", new Date(Date.now() - 7 * 864e5).toISOString()).limit(1000)).then((x) => x.length).catch(() => null),
   ]);
@@ -133,7 +124,7 @@ export async function admin() {
   const deadlineAsks = await result(db.from("needs").select("id,title,deadline,requested_deadline,organisation:organisations(name)").not("requested_deadline", "is", null)).catch(() => []);
   // Everyone who signed up and the stage they are at (27 Oct 2026).
   const everyone = await result(db.rpc("admin_people")).catch(() => []);
-  // The timeline (29 Dec 2026): the same rows as the Timeline page, for the strip and the joining lines at the top.
+  // The timeline (29 Dec 2026): the same data as the Timeline page, for the joining lines at the top.
   const timeline = await import("./progress.js").then((m) => m.loadTimeline()).catch(() => null);
   const docName = (uid) => idDocs.find((x) => x.user_id === uid && x.document_name)?.document_name || "";
   const sigFor = (uid) => sigs.find((x) => x.user_id === uid && x.kind === "professional");
@@ -187,20 +178,9 @@ export async function admin() {
   // The tile takes the clay tone while its own count is above 0, like the clay "waiting for your review" marks below it.
   const tile = (n, section, href, inner, shown = n) => { const cls = `stat stat-link ${shown ? "hot" : "calm"}`; return n ? `<button class="${cls}" type="button" data-action="goto-focus" data-target="${section}">${inner}${icon("arrow", 18)}</button>` : `<a class="${cls}" href="${href}">${inner}${icon("arrow", 18)}</a>`; };
   const needCard = (n) => { const orgOk = n.organisation?.status === "approved"; return `<div class="list-row review-row"><div class="stack" style="--gap:4px;min-width:0"><strong>${e(n.title)}</strong><span class="small muted">${e(n.organisation?.name || "")}${n.organisation?.country ? " · " + e(n.organisation.country) : ""} · ${n.hours} hours · ${n.places || 1} ${(n.places || 1) === 1 ? "person" : "people"} ${n.updated_at ? ` · sent ${date(n.updated_at)}` : ""}</span>${deadlineWarn(n)}${roundBox("need", n.id)}<p class="small">${e((n.description || "").slice(0, 400))}${(n.description || "").length > 400 ? "…" : ""}</p><p class="small" style="white-space:pre-line"><strong>What they will receive:</strong> ${e(n.output)}</p><span class="small muted">${e([(n.skills || []).join(", "), (n.languages || []).join(", ")].filter(Boolean).join(" · "))}</span>${safetyReview({ ...(n.safeguarding || {}), ...(safetyNotes.find((x) => x.need_id === n.id) || {}) })}<a class="small" href="#need/${n.id}">Open the full need</a>${orgOk ? "" : `<span class="small" style="color:var(--clay-ink);font-weight:600">The organisation is not approved yet. Approve it first; then this need can go live.</span>`}</div><div class="review-actions">${orgOk ? `<button class="btn sm" type="button" data-action="admin-need" data-id="${n.id}" data-decision="approved">Approve</button>` : `<button class="btn sm" type="button" disabled title="Approve the organisation first">Approve</button>`}<button class="btn secondary sm" type="button" data-action="admin-need" data-id="${n.id}" data-decision="changes_requested">Ask for changes</button><button class="btn secondary sm" type="button" data-action="admin-need" data-id="${n.id}" data-decision="rejected">Reject</button></div></div>`; };
-  const reportCard = (r) => `<div class="list-row review-row"><div class="stack" style="--gap:6px;min-width:0">${reportSummary(r)}${r.admin_note ? `<p class="small muted" style="white-space:pre-line"><span>Handova note:</span> <span data-no-i18n>${e(r.admin_note)}</span></p>` : ""}${targetLink(r) ? `<a class="small" href="${targetLink(r)}">Open what was reported</a>` : ""}</div><div class="review-actions">${r.status === "open" ? `<button class="btn sm" type="button" data-action="admin-report" data-id="${r.id}" data-status="reviewing">Reviewing</button>` : ""}<button class="btn secondary sm" type="button" data-action="admin-case" data-id="${r.id}">Case record…</button>${protectBtns(r)}<button class="btn secondary sm" type="button" data-action="admin-report-resolve" data-id="${r.id}">Resolve…</button></div></div>`;
-  // Protective actions for what was reported (Safeguarding Policy, section 12). Each asks for a reason.
-  const protectBtns = (r) => {
-    const b = (act, label, id) => `<button class="btn secondary sm" type="button" data-action="${act}" data-id="${e(id)}">${label}</button>`;
-    if (!r.target_id) return "";
-    if (r.target_type === "profile") return b("admin-suspend", "Suspend person…", r.target_id) + b("admin-remove", "Remove person…", r.target_id);
-    if (r.target_type === "conversation") return b("admin-freeze", "Pause conversation…", r.target_id) + b("admin-unfreeze", "Reopen…", r.target_id);
-    if (r.target_type === "need") return b("admin-takedown", "Take down need…", r.target_id);
-    if (r.target_type === "contribution") return `<button class="btn secondary sm" type="button" data-action="admin-contrib-close" data-id="${e(r.target_id)}" data-title="this contribution">Close contribution…</button>` + b("admin-hide-cv", "Hide CV entry…", r.target_id);
-    return "";
-  };
   const html = `<div class="wrap" style="padding-block:var(--page-top) var(--section-gap)"><div class="stack" style="--gap:26px">
-    <div class="row between" style="align-items:flex-end;flex-wrap:wrap;gap:12px"><div>${eyebrow("Admin")}<h1 style="font-size:clamp(2.2rem,4vw,3.4rem)">What needs your attention</h1></div><a class="btn" href="#admin-progress">${icon("chart", 18)}<span>Timeline</span></a></div>
-    <div class="al-switch"><nav aria-label="Admin lists"><span class="al-switch-label">Lists</span>${[["All", "#admin-list/people"], ["Organisations", "#admin-list/organisations"], ["Professionals", "#admin-list/professionals"], ["Students", "#admin-list/students"], ["Universities", "#admin-list/universities"], ["Needs", "#admin-list/needs"], ["Contributions", "#admin-list/contributions"], ["Follow-ups", "#admin-list/followups"]].map(([label, href]) => `<a href="${href}">${label}</a>`).join("")}<a class="al-report" href="#admin-list/reports">${icon("flag", 15)}<span>Reports</span></a><a href="#admin-list/activity">Activity log</a><a class="al-quest" href="#admin-responses">${icon("chart", 15)}<span>Questionnaire answers</span></a></nav></div>
+    <div>${eyebrow("Admin hub")}<h1 style="font-size:clamp(2.2rem,4vw,3.4rem)">What needs your attention</h1></div>
+    ${reports.some(isUrgent) ? `<div class="banner alert" role="alert"><p><strong>An urgent report is open. Read it today.</strong></p><a class="btn sm" href="#admin-list/reports?show=open">Open the reports</a></div>` : ""}
     ${overview({ tiles: `${tile(orgReview || orgWaiting, orgChanges.length ? "adm-orgchanges" : orgReview ? "adm-orgs" : "adm-waiting", "#admin-list/organisations", `<strong>${orgReview}</strong><span>organisations to review${orgChanges.length ? ` <span>(${orgChanges.length === 1 ? "including 1 change to approve" : `<span>including</span> ${orgChanges.length} <span>changes to approve</span>`})</span>` : ""}${orgWaiting ? ` <span>(+${orgWaiting} waiting for their changes)</span>` : ""}</span>`, orgReview)}${tile(needQueue.length + deadlineAsks.length || needsBack.length, needQueue.length ? "adm-needs" : deadlineAsks.length ? "adm-deadlines" : "adm-waiting", "#admin-list/needs", `<strong>${needQueue.length + deadlineAsks.length}</strong><span>needs to review${deadlineAsks.length ? ` <span>(${deadlineAsks.length === 1 ? "including 1 new apply-by date" : `<span>including</span> ${deadlineAsks.length} <span>new apply-by dates</span>`})</span>` : ""}${needsBack.length ? ` <span>(+${needsBack.length} sent back to update)</span>` : ""}</span>`, needQueue.length + deadlineAsks.length)}${tile(profiles.length, "adm-profiles", "#admin-list/professionals", `<strong>${profiles.length}</strong><span>profiles to review</span>`)}${tile(0, "", `#admin-list/reports${reports.length ? "?show=open" : ""}`, `<strong>${reports.length}</strong><span>open reports</span>`, reports.length)}`, everyone, timeline, reportsAll, browserErrors })}
     ${orgChanges.length ? `<section id="adm-orgchanges" tabindex="-1" class="card" style="border-color:var(--ochre-line)"><h2 style="font-size:1.7rem;margin-bottom:8px">Organisation changes to approve</h2><p class="small muted">Approved organisations edited their public details. The current version stays public until you approve.</p>${orgChanges.map((c) => { const o = changedOrgs.find((x) => x.id === c.organisation_id) || {}; const LBL = { name: "Name", country: "Country", city: "City", website: "Website", summary: "Summary", org_type: "Type", ethical_bridge_url: "Ethical Bridge page", logo_url: "Logo" };
       return `<div class="list-row review-row"><div class="stack" style="--gap:6px;min-width:0"><a href="#admin-org/${e(c.organisation_id)}" style="font-weight:700" data-no-i18n>${e(o.name || "Organisation")}</a><span class="small muted">waiting since ${date(c.since)}</span>${Object.entries(c.changes).map(([k, v]) => `<div class="small"><strong>${e(LBL[k] || k)}:</strong> <span data-no-i18n style="text-decoration:line-through;color:var(--muted)">${e(o[k] ?? "—")}</span> → <span data-no-i18n>${e(v ?? "—")}</span></div>`).join("")}</div>
@@ -219,18 +199,14 @@ export async function admin() {
       ${profilesBack.length ? `<div class="wfc-box"><h3 class="wfc-title">Profiles asked for changes <span class="wfc-count">${profilesBack.length}</span></h3>${profilesBack.map((p) => `<div class="list-row review-row"><div class="review-main">${avatarFor(p, 48)}<div class="stack" style="--gap:4px;min-width:0"><a href="#profile/${e(p.user_id)}" style="font-weight:700" data-no-i18n>${e(p.name)}</a><span class="small muted"><span data-no-i18n>${e(p.headline || "")}</span>${p.country ? " · " + e(p.country) : ""}</span>${roundBox("profile", p.user_id)}</div></div><div class="review-actions">${waitedFor(roundFor("profile", p.user_id)?.asked_at || p.updated_at)}<a class="btn secondary sm" href="#profile/${e(p.user_id)}">Open the profile</a></div></div>`).join("")}</div>` : ""}
       </div>
     </section>` : ""}
-    <section class="card" style="${reports.length ? "border-color:#e6b9a6" : ""}"><div class="row between" style="align-items:flex-end;margin-bottom:8px"><h2 style="font-size:1.7rem">Reports</h2><div class="row" style="--gap:8px"><button class="btn secondary sm" type="button" data-action="admin-record-report">Record an emailed report</button>${btn("All reports", "#admin-list/reports", "secondary sm")}</div></div>${reports.length ? `<p class="small muted">Urgent reasons (sexual exploitation or abuse, and safety or safeguarding) are pinned to the top. Read them today.</p>${sortReports(reports).map(reportCard).join("")}` : empty("No open reports", "Reports from the site appear here. Record concerns that reach you by email so they get a reference and a case record.")}</section>
-    ${signals.length ? `<section class="card" style="border-color:var(--ochre-line)"><h2 style="font-size:1.7rem;margin-bottom:8px">Integrity signals</h2><p class="small muted">Patterns worth a look, not findings: the same identity on two accounts, both sides signing from one internet address, hours above the estimate, or an organisation acting against a professional after they reported a concern. Once you mark one as checked, it stays hidden unless something new happens.</p>${signals.map((g) => `<div class="list-row"><div class="stack" style="--gap:2px;min-width:0"><strong>${e(g.title)}</strong><span class="small muted" data-no-i18n>${e(g.detail || "")}</span></div><div class="row" style="--gap:8px">${g.link ? `<a class="btn secondary sm" href="${e(g.link)}">Open</a>` : ""}${g.signal_key ? `<button class="btn secondary sm" type="button" data-action="admin-signal-ok" data-id="${e(g.signal_key)}" data-title="${e(g.title)}">Checked, nothing wrong…</button>` : ""}</div></div>`).join("")}</section>` : ""}
-    ${declared.length ? `<section class="card" style="border-color:var(--ochre-line)"><h2 style="font-size:1.7rem;margin-bottom:8px">Declared links</h2><p class="small muted">Applications and invitations where someone declared a personal, family, financial or work link with the organisation. Agree with the organisation how it is managed (Code of Conduct, Fraud Policy).</p>${declared.map(declaredRow).join("")}</section>` : ""}
-    ${suspended.length ? `<section class="card"><h2 style="font-size:1.7rem;margin-bottom:8px">Suspended or removed</h2>${suspended.map((x) => { const hidden = hiddenCv.filter((h) => h.user_id === x.user_id && h.hidden_by_handova).length; return `<div class="list-row review-row"><div class="stack" style="--gap:4px;min-width:0"><a href="#profile/${x.user_id}" style="font-weight:700" data-no-i18n>${e(nameOf(x.user_id))}</a><span class="small muted">${x.removed ? "Removed" : "Suspended"} ${date(x.suspended_at)} · <span data-no-i18n>${e(x.reason)}</span></span>${hidden ? `<span class="small muted">${hidden === 1 ? "1 impact CV entry hidden" : `${hidden} impact CV entries hidden`}</span>` : ""}</div><div class="review-actions"><button class="btn secondary sm" type="button" data-action="admin-lift" data-id="${x.user_id}" data-hidden="${hidden}" data-removed="${x.removed ? "1" : ""}">Lift…</button></div></div>`; }).join("")}</section>` : ""}
   </div></div>`;
   return { title: "Admin", html };
 }
 
 // Handova in numbers, at the top of the Admin page (29 Dec 2026, simpler than the 17 Nov version): what is waiting for
 // Handova; then one line per side from signing up to the first need or application, where every number is part of the
-// one before it, so they add up; then the strip of the Timeline (needs and contributions, one column per step, with
-// whose turn it is and the bottleneck); then reports and errors in one line.
+// one before it, so they add up; then reports and errors in one line. The timeline and the reports have their own pages
+// in the admin hub (30 Dec 2026).
 function overview({ tiles, everyone, timeline, reportsAll, browserErrors }) {
   const count = (arr, f) => arr.filter(f).length;
   const sp = (t) => `<span>${t}</span>`;
@@ -256,15 +232,11 @@ function overview({ tiles, everyone, timeline, reportsAll, browserErrors }) {
       [count(pros, (p) => p.first_app_at), "applied to a need", "#admin-list/professionals"],
     ]) + `<p class="small muted ao-note">${everyone.length} ${sp("accounts in all:")} ${orgAcc} ${sp("organisation")}, ${proAcc} ${sp("professional")}${admins ? `, ${admins} ${sp("Handova")}` : ""}. ${sp("An organisation can have more than one account, and some accounts haven’t created their organisation or profile yet.")}</p>`;
   }
-  const work = timeline ? timeline.work.filter((r) => r.at >= 0) : [];
-  const done = timeline ? timeline.work.filter((r) => r.done).length : 0;
-  const strip = timeline ? timeline.strip(work) : "";
   const openReports = count(reportsAll, (r) => r.status !== "resolved");
   return `<section class="card adm-overview" aria-labelledby="ao-h">
     <div class="ao-head"><h2 id="ao-h">Handova in numbers</h2><p class="small muted">Live figures. Open any number to see the records behind it.</p></div>
     <section class="ao-review" aria-labelledby="ao-review-h"><h3 class="ao-kicker" id="ao-review-h">Waiting for your review</h3><div class="grid-4 admin-stats">${tiles}</div></section>
     <section class="ao-panel" aria-labelledby="ao-join-h"><h3 class="ao-kicker" id="ao-join-h">From signing up to the first need or application</h3>${joining}</section>
-    <section class="ao-panel" aria-labelledby="ao-tl-h"><div class="ao-ph"><div><h3 class="ao-kicker" id="ao-tl-h">Needs and contributions: where each one is waiting</h3><p class="small muted">${work.length} ${sp(work.length === 1 ? "in progress" : "in progress")} · ${done} ${sp("finished and endorsed")}. ${sp("Each column is a step; the number is how many are waiting at it.")}</p></div><a class="btn secondary sm" href="#admin-progress">${icon("chart", 16)}<span>Open the timeline</span></a></div>${timeline ? strip : `<p class="small" style="color:var(--clay-ink);font-weight:600">The timeline couldn’t load.</p>`}</section>
     <p class="ao-health small"><a href="#admin-list/reports${openReports ? "?show=open" : ""}"${openReports ? ` class="hot"` : ""}>${icon("flag", 14)} <strong>${openReports}</strong> ${sp(openReports === 1 ? "open report" : "open reports")}</a><span>·</span><span>${browserErrors ?? "–"} ${sp("browser errors in the last 7 days")}</span><span>·</span><a href="#admin-list/activity">${sp("Activity log")}</a></p>
   </section>`;
 }
@@ -549,3 +521,46 @@ export const FORMS = {
 
 export const runAction = (k, el) => ACTIONS[k](el);
 export const runForm = (k, f) => FORMS[k](f);
+
+// ---------- The Reports page (30 Dec 2026): open reports as cards, then the other safety lists ----------
+export const reportCard = (r) => `<div class="list-row review-row"><div class="stack" style="--gap:6px;min-width:0">${reportSummary(r)}${r.admin_note ? `<p class="small muted" style="white-space:pre-line"><span>Handova note:</span> <span data-no-i18n>${e(r.admin_note)}</span></p>` : ""}${targetLink(r) ? `<a class="small" href="${targetLink(r)}">Open what was reported</a>` : ""}</div><div class="review-actions">${r.status === "open" ? `<button class="btn sm" type="button" data-action="admin-report" data-id="${r.id}" data-status="reviewing">Reviewing</button>` : ""}<button class="btn secondary sm" type="button" data-action="admin-case" data-id="${r.id}">Case record…</button>${protectBtns(r)}<button class="btn secondary sm" type="button" data-action="admin-report-resolve" data-id="${r.id}">Resolve…</button></div></div>`;
+// Protective actions for what was reported (Safeguarding Policy, section 12). Each asks for a reason.
+const protectBtns = (r) => {
+  const b = (act, label, id) => `<button class="btn secondary sm" type="button" data-action="${act}" data-id="${e(id)}">${label}</button>`;
+  if (!r.target_id) return "";
+  if (r.target_type === "profile") return b("admin-suspend", "Suspend person…", r.target_id) + b("admin-remove", "Remove person…", r.target_id);
+  if (r.target_type === "conversation") return b("admin-freeze", "Pause conversation…", r.target_id) + b("admin-unfreeze", "Reopen…", r.target_id);
+  if (r.target_type === "need") return b("admin-takedown", "Take down need…", r.target_id);
+  if (r.target_type === "contribution") return `<button class="btn secondary sm" type="button" data-action="admin-contrib-close" data-id="${e(r.target_id)}" data-title="this contribution">Close contribution…</button>` + b("admin-hide-cv", "Hide CV entry…", r.target_id);
+  return "";
+};
+
+// Handova's notes on open reports live in the admin-only case records (the reporter can read their own report row).
+export async function withNotes(reports) {
+  const ids = reports.filter((r) => r.status !== "resolved").map((r) => r.id);
+  const notes = ids.length ? await result(db.from("report_cases").select("report_id,admin_note").in("report_id", ids)).catch(() => []) : [];
+  reports.forEach((r) => { r.admin_note = notes.find((c) => c.report_id === r.id)?.admin_note || r.admin_note || ""; });
+  return reports;
+}
+
+export async function safetySections() {
+  const [signals, suspended, declared] = await Promise.all([
+    result(db.rpc("admin_integrity_signals")).catch(() => []),
+    result(db.from("user_suspensions").select("user_id,removed,suspended_at").is("lifted_at", null).order("suspended_at", { ascending: false })).catch(() => []),
+    declaredLinks(),
+  ]);
+  const ids = suspended.map((x) => x.user_id);
+  const [log, people, hiddenCv] = ids.length ? await Promise.all([
+    // The suspended person can read their own suspension row, so the reason lives only in the activity log (admins only).
+    result(db.from("admin_actions").select("target_id,detail,created_at").in("action", ["person_suspended", "person_removed"]).in("target_id", ids).order("created_at", { ascending: false })).catch(() => []),
+    result(db.from("profiles").select("user_id,name").in("user_id", ids)).catch(() => []),
+    // Impact CV entries hidden by a removal, so lifting it can ask whether to restore them (A24).
+    result(db.from("engagements").select("id,user_id,hidden_by_handova").in("user_id", ids)).catch(() => []),
+  ]) : [[], [], []];
+  suspended.forEach((x) => { x.reason = log.find((l) => l.target_id === x.user_id)?.detail?.reason || ""; });
+  const nameOf = (id) => people.find((p) => p.user_id === id)?.name || "Unknown";
+  return `
+    ${signals.length ? `<section class="card" style="border-color:var(--ochre-line)"><h2 style="font-size:1.7rem;margin-bottom:8px">Integrity signals</h2><p class="small muted">Patterns worth a look, not findings: the same identity on two accounts, both sides signing from one internet address, hours above the estimate, or an organisation acting against a professional after they reported a concern. Once you mark one as checked, it stays hidden unless something new happens.</p>${signals.map((g) => `<div class="list-row"><div class="stack" style="--gap:2px;min-width:0"><strong>${e(g.title)}</strong><span class="small muted" data-no-i18n>${e(g.detail || "")}</span></div><div class="row" style="--gap:8px">${g.link ? `<a class="btn secondary sm" href="${e(g.link)}">Open</a>` : ""}${g.signal_key ? `<button class="btn secondary sm" type="button" data-action="admin-signal-ok" data-id="${e(g.signal_key)}" data-title="${e(g.title)}">Checked, nothing wrong…</button>` : ""}</div></div>`).join("")}</section>` : ""}
+    ${declared.length ? `<section class="card" style="border-color:var(--ochre-line)"><h2 style="font-size:1.7rem;margin-bottom:8px">Declared links</h2><p class="small muted">Applications and invitations where someone declared a personal, family, financial or work link with the organisation. Agree with the organisation how it is managed (Code of Conduct, Fraud Policy).</p>${declared.map(declaredRow).join("")}</section>` : ""}
+    ${suspended.length ? `<section class="card"><h2 style="font-size:1.7rem;margin-bottom:8px">Suspended or removed</h2>${suspended.map((x) => { const hidden = hiddenCv.filter((h) => h.user_id === x.user_id && h.hidden_by_handova).length; return `<div class="list-row review-row"><div class="stack" style="--gap:4px;min-width:0"><a href="#profile/${x.user_id}" style="font-weight:700" data-no-i18n>${e(nameOf(x.user_id))}</a><span class="small muted">${x.removed ? "Removed" : "Suspended"} ${date(x.suspended_at)} · <span data-no-i18n>${e(x.reason)}</span></span>${hidden ? `<span class="small muted">${hidden === 1 ? "1 impact CV entry hidden" : `${hidden} impact CV entries hidden`}</span>` : ""}</div><div class="review-actions"><button class="btn secondary sm" type="button" data-action="admin-lift" data-id="${x.user_id}" data-hidden="${hidden}" data-removed="${x.removed ? "1" : ""}">Lift…</button></div></div>`; }).join("")}</section>` : ""}`;
+}

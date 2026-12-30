@@ -1,9 +1,9 @@
 // Handova only: the records behind each number on the Admin page, with actions where they make sense.
 import { db, state, result, e, openDialog, closeDialog, toast, go, withForm, val, PROFILE_COLS, errorMessage } from "../core.js";
-import { icon, eyebrow, back, empty, pill, status, field, formEnd, btn, NEED_STATE } from "../ui.js";
+import { icon, eyebrow, empty, pill, status, field, formEnd, btn, NEED_STATE } from "../ui.js";
 import { date, experienceLabel, STUDY_LEVELS } from "../utils.js";
 import { config } from "../config.js";
-import { loadReports, sortReports, reportSummary, targetLink, refOf, REASONS } from "./admin.js";
+import { loadReports, sortReports, reportSummary, reportCard, safetySections, withNotes, targetLink, refOf, REASONS } from "./admin.js";
 
 // Where a need is, from draft to handed over. Shared with the overview on the Admin page so the two never drift apart.
 // `prog` is the public_need_progress rows; without them (the rpc failed) the stage falls back to the need's status.
@@ -24,9 +24,7 @@ export const LISTS = {
 };
 
 // Each list page is about one topic only (16 Nov 2026): its own title, a line saying what it shows, its own filters and
-// search. A separate "Switch list" bar at the very top moves between the lists, kept apart from the filters below so it
-// never reads as part of the selection.
-const SHORT = { people: "All", organisations: "Organisations", professionals: "Professionals", students: "Students", universities: "Universities", needs: "Needs", contributions: "Contributions", followups: "Follow-ups", reports: "Reports", activity: "Activity log" };
+// search. The admin hub menu on the left moves between the lists (30 Dec 2026).
 const INTRO = {
   people: ["Every account, from sign-up to contributing, with what each person still needs to do.", "Search people by name, email or organisation"],
   organisations: ["Every organisation that registered, with its review status, needs and contributions.", "Search organisations by name or country"],
@@ -47,7 +45,7 @@ export async function adminList(kind, params) {
   if (!LISTS[kind]) return { redirect: "#admin" };
   const show = params.get("show") || "";
   const qtext = (params.get("q") || "").trim().toLowerCase();
-  let rows = [], filters = [], body = "";
+  let rows = [], filters = [], body = "", extra = "";
   const chips = (list) => `<nav class="al-chips" aria-label="Filter">${list.map(([k, label, n]) => `<a href="#admin-list/${kind}${k ? `?show=${k}` : ""}" ${show === k ? 'aria-current="page"' : ""}>${label} <span>${n}</span></a>`).join("")}</nav>`;
   const match = (...parts) => !qtext || parts.filter(Boolean).join(" ").toLowerCase().includes(qtext);
 
@@ -135,13 +133,14 @@ export async function adminList(kind, params) {
 
   if (kind === "reports") {
     // Every report, open or closed, with its reference (A17). Each row opens its case record.
-    const all = sortReports(await loadReports());
+    const all = sortReports(await withNotes(await loadReports()));
     const open = all.filter((r) => r.status !== "resolved");
     filters = [["", "All", all.length], ["open", "Open", open.length], ["resolved", "Resolved", all.length - open.length], ["child", "Child cases", all.filter((r) => r.child_case).length]];
     const ref = qtext.replace(/^#/, "").toUpperCase();
     rows = all.filter((r) => (!show || (show === "open" ? r.status !== "resolved" : show === "resolved" ? r.status === "resolved" : !!r.child_case))
       && (!qtext || (r.reference || refOf(r.id)).startsWith(ref) || match(r.details, r.reporter_name, r.reporter_email, r.admin_note)));
-    body = rows.map((r) => `<div class="al-row"><div class="stack" style="--gap:6px;min-width:0">${reportSummary(r)}${r.admin_note ? `<p class="small muted" style="white-space:pre-line"><span>Handova note:</span> <span data-no-i18n>${e(r.admin_note)}</span></p>` : ""}</div>
+    if (!show && !qtext || show === "open") extra = await safetySections();
+    body = rows.map((r) => r.status !== "resolved" ? reportCard(r) : `<div class="al-row"><div class="stack" style="--gap:6px;min-width:0">${reportSummary(r)}${r.admin_note ? `<p class="small muted" style="white-space:pre-line"><span>Handova note:</span> <span data-no-i18n>${e(r.admin_note)}</span></p>` : ""}</div>
       <div class="al-actions"><button class="btn sm" type="button" data-action="admin-case" data-id="${r.id}">Case record…</button>${targetLink(r) ? btn("Open what was reported", targetLink(r), "secondary sm") : ""}${r.status === "resolved" ? `<button class="btn secondary sm" type="button" data-action="admin-report-reopen" data-id="${r.id}">Reopen…</button>` : `<button class="btn secondary sm" type="button" data-action="admin-report-resolve" data-id="${r.id}">Resolve…</button>`}</div></div>`).join("");
   }
 
@@ -191,11 +190,11 @@ export async function adminList(kind, params) {
   }
 
   const html = `<div class="wrap" style="padding-block:var(--page-top) var(--section-gap)"><div class="stack" style="--gap:20px">
-    <div class="al-switch">${back("Back to admin", "#admin")}<nav aria-label="Switch list"><span class="al-switch-label">Switch list</span>${Object.keys(LISTS).map((k) => `<a href="#admin-list/${k}" ${k === kind ? 'aria-current="page"' : ""}${k === "reports" ? ' class="al-report"' : ""}>${k === "reports" ? `${icon("flag", 15)}<span>${SHORT[k]}</span>` : SHORT[k]}</a>`).join("")}</nav></div>
-    <div class="stack" style="--gap:8px">${eyebrow("Admin")}<h1 style="font-size:clamp(2rem,3.6vw,3rem)">${LISTS[kind]}</h1><p class="lead" style="max-width:none">${INTRO[kind]?.[0] || ""}</p></div>
+    <div class="stack" style="--gap:8px">${eyebrow("Admin hub")}<h1 style="font-size:clamp(2rem,3.6vw,3rem)">${LISTS[kind]}</h1><p class="lead" style="max-width:none">${INTRO[kind]?.[0] || ""}</p></div>
     ${kind === "reports" ? `<div class="row between" style="align-items:center">${chips(filters)}<button class="btn secondary sm" type="button" data-action="admin-record-report">Record an emailed report</button></div>` : kind === "universities" ? `<div class="row between" style="align-items:center">${chips(filters)}<button class="btn sm" type="button" data-action="admin-uni">${icon("plus", 16)}<span>Add a university</span></button></div>` : chips(filters)}
     <form class="al-search" data-al-search><label class="visually-hidden" for="al-q">Search</label><input id="al-q" type="search" name="q" value="${e(params.get("q") || "")}" placeholder="${INTRO[kind]?.[1] || "Search"}"></form>
     <section class="card">${rows.length ? `<p class="small muted">${rows.length} ${rows.length === 1 ? "record" : "records"}</p>${body}` : empty("Nothing here", "No records match this view.")}</section>
+    ${extra}
   </div></div>`;
   return {
     title: LISTS[kind], html,

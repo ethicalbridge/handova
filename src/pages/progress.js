@@ -6,7 +6,7 @@
 // column with the most waiting too long. Below it, the same for organisations and professionals still joining.
 // Data: the admin_progress() snapshot (with the hours and endorsement dates added on 29 Dec 2026) and admin_first_calls().
 import { db, state, result, e } from "../core.js";
-import { icon, eyebrow, back } from "../ui.js";
+import { icon, eyebrow } from "../ui.js";
 import { date } from "../utils.js";
 
 const DAY = 864e5;
@@ -201,8 +201,7 @@ export async function progress() {
       ${extra}
     </section>`;
   const html = `<div class="wrap" style="padding-block:var(--page-top) var(--section-gap)"><div class="stack" style="--gap:28px">
-    ${back("Back to admin", "#admin")}
-    <div class="stack" style="--gap:10px">${eyebrow("Admin")}<h1 style="font-size:clamp(2.2rem,4vw,3.4rem)">Timeline</h1><p class="lead" style="max-width:none">Where every need and contribution is, from sending the need to the endorsement. One row each: the date of every step done, and the step it is waiting at, on whom and for how long.</p><p class="small muted"><span>Updated</span> ${date(d.generated_at, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</p></div>
+    <div class="stack" style="--gap:10px">${eyebrow("Admin hub")}<h1 style="font-size:clamp(2.2rem,4vw,3.4rem)">Timeline</h1><p class="lead" style="max-width:none">Where every need and contribution is, from sending the need to the endorsement. One row each: the date of every step done, and the step it is waiting at, on whom and for how long.</p><p class="small muted"><span>Updated</span> ${date(d.generated_at, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</p></div>
     ${key}
     ${section("tl-work", "Needs and contributions", "The numbers above each column count the rows waiting at that step. Click one to see only those.", WORK, active.map(named), "Need", `${fold(finished.map(named), WORK, "Need", "Finished and endorsed")}${fold(stopped.map(named), WORK, "Need", "Stopped: rejected, closed or ended early")}`)}
     ${section("tl-orgs", "Organisations joining", "From signing up to sending their first need. Organisations that have sent a need are on the timeline above.", ORG_STEPS, joinOrgs.map(orgNamed), "Organisation")}

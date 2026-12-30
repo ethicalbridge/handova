@@ -320,8 +320,58 @@ test("after both sign, the organisation proposes a call and the professional con
   // The Calendar page: the call on its day, and the list filtered to that day.
   await page.goto("/#workspace/calendar");
   await expect(page.locator(".cal-row.ok")).toContainText("15:00–15:45");
+  // At the end of a month the call falls in the next one.
+  if (!(await page.locator("button.cal-day.has").count())) await page.locator("[data-cal=next]").click();
   await page.locator("button.cal-day.has").first().click();
   await expect(page.locator(".cal-list-head h2")).toContainText("Calls on");
   // The subscription link was removed from the page (14 Dec 2026).
   await expect(page.locator("#cal-feed")).toHaveCount(0);
+});
+
+test("the admin hub: lists, reports, timeline and issue tracker in the left menu, and an issue from start to closed", async ({ page }) => {
+  await signIn(page, "admin@example.test");
+  await page.goto("/#admin");
+  const nav = page.locator("#hub-nav");
+  const toggle = page.locator(".hub-toggle");
+  const openMenu = async () => { if (await toggle.isVisible() && (await toggle.getAttribute("aria-expanded")) === "false") await toggle.click(); };
+  await openMenu();
+  await expect(nav.locator(".hub-sub a")).toHaveCount(10);
+  for (const [name, title] of [["Reports", "Reports"], ["Timeline", "Timeline"], ["Issue tracker", "Issue tracker"]]) {
+    await openMenu();
+    await nav.getByRole("link", { name, exact: true }).click();
+    await expect(page.locator("#main h1")).toHaveText(title);
+    await expect(nav.locator("[aria-current]")).toHaveText(name);
+  }
+  // Add an issue with one action point.
+  await page.locator("[data-action=issue-new]").click();
+  const form = page.locator("form[data-form=issue]");
+  await form.locator("[name=title]").fill("A made-up issue for the test");
+  await form.locator("[name=gross_impact]").selectOption("4");
+  await form.locator("[name=gross_likelihood]").selectOption("4");
+  await form.locator("[name=net_impact]").selectOption("4");
+  await form.locator("[name=net_likelihood]").selectOption("3");
+  await form.locator("[name=a_text]").fill("Do the first thing");
+  await form.locator("[name=a_due]").fill("2027-01-15");
+  await form.locator("[type=submit]").click();
+  const risk = page.locator(".it-risk");
+  await expect(risk).toContainText("A made-up issue for the test");
+  await expect(risk.locator(".it-shift .it-critical")).toContainText("20");
+  await expect(risk.locator(".it-shift .it-high")).toContainText("16");
+  // Its action point: done, and still done after a reload.
+  await page.goto("/#admin-issues/actions?level=High");
+  await page.locator("select.it-status").selectOption("Complete");
+  await expect(toast(page)).toContainText("Every action is done");
+  await page.reload();
+  await expect(page.locator("select.it-status")).toHaveValue("Complete");
+  await page.locator("[data-action=issue-close]").click();
+  await page.locator("form[data-form=issue-close] [type=submit]").click();
+  await expect(page.locator(".it-card")).toHaveCount(0);
+  await page.goto("/#admin-issues/closed");
+  await expect(page.locator("#main")).toContainText("A made-up issue for the test");
+  // Nobody else can open it.
+  await signOut(page);
+  await signIn(page, "org@example.test");
+  await page.goto("/#admin-issues");
+  await expect(page.locator("#main h1")).toHaveText("Administrators only");
+  await expect(page.locator("#hub-nav")).toHaveCount(0);
 });
