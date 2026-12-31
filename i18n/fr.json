@@ -5687,5 +5687,9 @@
   "Level": "Niveau",
   "Issue or risk": "Problème ou risque",
   "What is happening": "Ce qui se passe",
-  "Actions": "Actions"
+  "Actions": "Actions",
+  "Priority": "Priorité",
+  "Not a priority": "Plus une priorité",
+  "Make it a priority": "Marquer comme priorité",
+  "This is a priority": "C’est une priorité"
 }
