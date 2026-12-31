@@ -368,6 +368,14 @@ test("the admin hub: lists, reports, timeline and issue tracker in the left menu
   await page.reload();
   await expect(card.locator(".it-text")).toHaveValue("Do the very first thing");
   await expect(card.locator("input[type=checkbox]")).toBeChecked();
+  // A priority has its own tab and comes first on the dashboard while it has something left to do.
+  await card.locator("[data-do=priority]").click();
+  await page.locator("[data-tab=priority]").click();
+  await expect(card).toContainText("Not a priority");
+  await card.locator("input[type=checkbox]").uncheck();
+  await page.waitForTimeout(300);
+  await page.goto("/#admin-issues");
+  await expect(page.locator(".it-first li").first()).toContainText("Priority");
   // The risk plan: its square in the matrix, before and today; a new score moves it.
   await page.goto("/#admin-issues/risks");
   await expect(page.locator('[data-cell="4,3"]')).toHaveText("1");
